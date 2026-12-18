@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Permissions are declared here because they are part of the product contract, not an afterthought:
+  every one maps to an ADR and to a line in docs/design/android-api-contracts.md.
+
+  RECORD_AUDIO              — Basic capture tier (ADR-0003). While-in-use: a microphone FGS cannot start
+                              from the background, which is why starting a meeting opens the activity.
+  FOREGROUND_SERVICE        — the session must survive the screen turning off.
+  WAKE_LOCK                 — keep a confirmed import processing while the screen is off.
+  FOREGROUND_SERVICE_MICROPHONE / _MEDIA_PROJECTION / _DATA_SYNC / _MEDIA_PROCESSING — the capture and
+                              post-processing foreground types; all are normal (install-time) permissions.
+  POST_NOTIFICATIONS        — the ongoing-session notification; without it the user has no stop control.
+  INTERNET                  — deliverable downloads (ADR-0005) and the opt-in gateway (ADR-0022).
+
+  Calendar/contacts and usage access are optional; declaring them never grants them. No audio starts from
+  the meeting detector. The reader must open Kiku and tap Start (ADR-0017/0021).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Explicit opt-in floating controls only; never a microphone-start exemption. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <!-- The Privileged tier's binder endpoint (ADR-0003). The provider permission keeps other apps out. -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
+    <uses-feature android:name="android.hardware.microphone" android:required="true" />
+
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
+
+    <!--
+      NekoSpeak family launcher silhouette with Kiku transcript bars, including the monochrome layer.
+    -->
+    <application
+        android:name=".KikuApplication"
+        android:label="${kikuLabel}"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@style/Theme.Kiku"
+        android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true">
+
+        <!-- adjustResize keeps a bottom sheet's text field above the keyboard on edge-to-edge Android. -->
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="kiku" android:host="session" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="audio/*" />
+            </intent-filter>
+        </activity>
+
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths" />
+        </provider>
+
+        <receiver android:name=".detection.DetectionActionReceiver" android:exported="false" />
+
+        <!--
+          The session's foreground service owns both capture streams and the post-capture finalise/notes hold.
+          microphone is the Basic tier, mediaProjection is the Basic+playback tier; dataSync is the API 31-34
+          post-processing type and mediaProcessing is the API 35+ one. A microphone FGS cannot be started from
+          the background (docs/design/android-api-contracts.md), so the controller starts it from the visible
+          activity on tap-up. The service changes to a processing type only after AudioRecord is closed; the
+          type-change is documented platform behaviour but not device-verified yet (see CaptureForeground).
+        -->
+        <service
+            android:name=".capture.CaptureService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProjection|dataSync|mediaProcessing"
+            android:stopWithTask="false" />
+
+        <service
+            android:name=".files.ImportProgressService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|mediaProcessing" />
+
+        <!-- Kiku's own recogniser: discoverable to the whole system, and honest about needing an ASR engine. -->
+        <service
+            android:name=".recognition.KikuRecognitionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SPEECH_RECOGNITION_SERVICE">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/recognition_service" />
+        </service>
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    </application>
+</manifest>

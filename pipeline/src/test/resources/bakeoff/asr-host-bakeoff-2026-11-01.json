@@ -1,0 +1,44 @@
+[
+ {
+  "model": "Parakeet TDT v3 int8",
+  "condition": "clean",
+  "hypothesis": "And so, my fellow Americans, ask not what your country can do for you. Ask what you can do for your country.",
+  "reference": "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+  "wer": 0.0
+ },
+ {
+  "model": "Parakeet TDT v3 int8",
+  "condition": "white noise 5 dB",
+  "hypothesis": "And so, my fellow Americans, it's not what your country can do for you, and what you can do for your country.",
+  "reference": "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+  "wer": 0.09090909090909091
+ },
+ {
+  "model": "Underdog-Bark 3.0 int8",
+  "condition": "clean",
+  "hypothesis": "And so, my fellow Americans, ask not what your country can do for you. Ask what you can do for your country",
+  "reference": "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+  "wer": 0.0
+ },
+ {
+  "model": "Underdog-Bark 3.0 int8",
+  "condition": "white noise 5 dB",
+  "hypothesis": "and so my fellow americans ask not what your country can do for you ask what you can do for your country",
+  "reference": "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+  "wer": 0.0
+ },
+ {
+  "model": "FUTO asr4all streaming c16r4 int8 (ONNX)",
+  "condition": "clean",
+  "hypothesis": "and so my fellow americans ask not what your country can do for you ask what you can do for your country",
+  "reference": "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+  "wer": 0.0
+ },
+ {
+  "model": "FUTO asr4all streaming c16r4 int8 (ONNX)",
+  "condition": "white noise 5 dB",
+  "hypothesis": "and so my fellow americans as not what your country can do for you ask what you can do for your country",
+  "reference": "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+  "wer": 0.045454545454545456
+ }
+]

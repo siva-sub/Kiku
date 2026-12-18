@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(kiku_revision363 LANGUAGES CXX)
+add_library(kiku_revision363 SHARED revision363.cpp)
+target_compile_features(kiku_revision363 PRIVATE cxx_std_17)
+target_compile_options(kiku_revision363 PRIVATE -ffp-contract=off -fexceptions -O3)
+target_link_options(kiku_revision363 PRIVATE -Wl,-z,max-page-size=16384)

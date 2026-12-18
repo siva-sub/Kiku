@@ -1,0 +1,42 @@
+# Deliberately small: detekt is here to catch the things a reviewer forgets, not to relitigate style.
+# Rules that Kiku has decided against are switched off with the reason, so nobody re-enables them by accident.
+config:
+  # Validation catches misspelled rule names, which is worth having — but it also rejects properties from a newer
+  # detekt than the one pinned, so it is off until the version and the file are upgraded together.
+  validation: false
+  warningsAsErrors: false
+
+build:
+  maxIssues: 0
+
+complexity:
+  LongParameterList:
+    # Data classes with explicit named construction are clearer than builders at this size.
+    active: false
+  LongMethod:
+    threshold: 80
+  TooManyFunctions:
+    active: false
+
+style:
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    maxLineLength: 120
+  ReturnCount:
+    max: 6
+  UnusedPrivateMember:
+    active: true
+  ForbiddenComment:
+    # TODO/FIXME are banned in main sources by CODING_STANDARDS.md; detekt enforces the same list.
+    comments:
+      - reason: 'Not allowed in main sources'
+        value: 'TODO:'
+      - reason: 'Not allowed in main sources'
+        value: 'FIXME:'
+      - reason: 'Not allowed in main sources'
+        value: 'STOPSHIP:'
+
+naming:
+  FunctionNaming:
+    active: false   # backticked test names are used in src/test only, but keep the rule quiet

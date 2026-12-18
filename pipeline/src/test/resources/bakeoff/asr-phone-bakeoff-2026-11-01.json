@@ -1,0 +1,47 @@
+[
+ {
+  "model": "Parakeet TDT v3 int8",
+  "condition": "clean",
+  "loadMs": 4366,
+  "inferMs": 942,
+  "rtf": 0.08563636363636364,
+  "wer": 0.0,
+  "hypothesis": "And so, my fellow Americans, ask not what your country can do for you. Ask what you can do for your country."
+ },
+ {
+  "model": "Parakeet TDT v3 int8",
+  "condition": "white noise 5 dB",
+  "loadMs": 4366,
+  "inferMs": 924,
+  "rtf": 0.084,
+  "wer": 0.09090909090909091,
+  "hypothesis": "And so, my fellow Americans, and not what your country can do for you, and what you can do for your country."
+ },
+ {
+  "model": "Underdog-Bark 3.0 int8",
+  "condition": "clean",
+  "loadMs": 2538,
+  "inferMs": 1413,
+  "rtf": 0.12845454545454546,
+  "wer": 0.0,
+  "hypothesis": "And so, my fellow Americans, ask not what your country can do for you. Ask what you can do for your country"
+ },
+ {
+  "model": "Underdog-Bark 3.0 int8",
+  "condition": "white noise 5 dB",
+  "loadMs": 2538,
+  "inferMs": 1438,
+  "rtf": 0.13072727272727272,
+  "wer": 0.0,
+  "hypothesis": "and so my fellow americans ask not what your country can do for you ask what you can do for your country"
+ },
+ {
+  "model": "FUTO asr4all streaming c16r4 int8",
+  "condition": "clean",
+  "loadMs": 1355,
+  "inferMs": 3408,
+  "rtf": 0.3098181818181818,
+  "wer": 0.0,
+  "hypothesis": "and so my fellow americans ask not what your country can do for you ask what you can do for your country"
+ }
+]

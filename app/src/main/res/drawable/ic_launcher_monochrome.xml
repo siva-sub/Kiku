@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- NekoSpeak family silhouette, with three transcript lines in negative space. -->
+    <group android:translateY="-2">
+        <path android:fillColor="#000000" android:fillType="evenOdd"
+            android:pathData="M31,32 Q31,29.8 33.1,31 L44.6,37.1 Q49.4,35.8 54,35.8 Q58.6,35.8 63.4,37.1 L74.9,31 Q77,29.8 77,32 L76.8,49 Q79.4,54.6 77.6,60.9 C75.6,70.3 65.7,76.2 53.4,76.2 Q50.4,76.2 47.3,75.7 L37,81 Q34.8,82.1 35.3,79.7 L37.1,71.8 C30.1,67.3 27.5,60.6 29.3,53.1 Q29.8,50.9 31.2,48.5 Z M42,44.5h24a2.15,2.15 0 0,1 0,4.3H42a2.15,2.15 0 0,1 0,-4.3Z M42,53h24a2.15,2.15 0 0,1 0,4.3H42a2.15,2.15 0 0,1 0,-4.3Z M42,61.5h14a2.15,2.15 0 0,1 0,4.3H42a2.15,2.15 0 0,1 0,-4.3Z" />
+    </group>
+</vector>
