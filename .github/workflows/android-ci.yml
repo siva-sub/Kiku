@@ -1,0 +1,54 @@
+name: Android CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  source:
+    name: Publication safety and packaging tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: bash scripts/check-secrets.sh
+      - run: ./scripts/check-contracts.sh
+      - name: Test offline packaging with generated fixtures
+        run: |
+          python3 -m venv "$RUNNER_TEMP/checks"
+          "$RUNNER_TEMP/checks/bin/pip" install pytest==8.4.2
+          "$RUNNER_TEMP/checks/bin/python" -B -m pytest -q -p no:cacheprovider scripts
+
+  android:
+    name: Android debug and four host test suites
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android dependencies
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+          ./scripts/fetch-sherpa.sh
+      - name: Static analysis, host tests and instrumented APK compilation
+        run: >-
+          ./gradlew --no-daemon --max-workers=2 -Pkiku.abis=arm64-v8a
+          detekt :core:test :pipeline:test :app:testDebugUnitTest :ml:testDebugUnitTest
+          :app:assembleDebug :app:assembleDebugAndroidTest

@@ -1,0 +1,305 @@
+{
+ "source": "synthetic two-speaker LibriSpeech mixture, 101.54 s, 18 turns; no overlap, near-field read speech",
+ "reference": [
+  {
+   "speaker": "A",
+   "start": 0.0,
+   "end": 5.855
+  },
+  {
+   "speaker": "B",
+   "start": 6.205,
+   "end": 13.205
+  },
+  {
+   "speaker": "A",
+   "start": 13.555,
+   "end": 18.37
+  },
+  {
+   "speaker": "B",
+   "start": 18.72,
+   "end": 22.705
+  },
+  {
+   "speaker": "A",
+   "start": 23.055,
+   "end": 29.555
+  },
+  {
+   "speaker": "B",
+   "start": 29.905,
+   "end": 34.55
+  },
+  {
+   "speaker": "A",
+   "start": 34.9,
+   "end": 40.9
+  },
+  {
+   "speaker": "B",
+   "start": 41.25,
+   "end": 43.57
+  },
+  {
+   "speaker": "A",
+   "start": 43.92,
+   "end": 49.42
+  },
+  {
+   "speaker": "B",
+   "start": 49.77,
+   "end": 57.77
+  },
+  {
+   "speaker": "A",
+   "start": 58.12,
+   "end": 62.935
+  },
+  {
+   "speaker": "B",
+   "start": 63.285,
+   "end": 67.27
+  },
+  {
+   "speaker": "A",
+   "start": 67.62,
+   "end": 73.62
+  },
+  {
+   "speaker": "B",
+   "start": 73.97,
+   "end": 78.615
+  },
+  {
+   "speaker": "A",
+   "start": 78.965,
+   "end": 84.465
+  },
+  {
+   "speaker": "B",
+   "start": 84.815,
+   "end": 87.135
+  },
+  {
+   "speaker": "A",
+   "start": 87.485,
+   "end": 93.34
+  },
+  {
+   "speaker": "B",
+   "start": 93.69,
+   "end": 101.19
+  }
+ ],
+ "runs": [
+  {
+   "name": "sherpa pyannote-segmentation-3 + WeSpeaker resnet34",
+   "predicted": [
+    {
+     "speaker": "0",
+     "start": 0.554,
+     "end": 5.482
+    },
+    {
+     "speaker": "1",
+     "start": 6.629,
+     "end": 13.244
+    },
+    {
+     "speaker": "0",
+     "start": 14.071,
+     "end": 17.969
+    },
+    {
+     "speaker": "1",
+     "start": 18.965,
+     "end": 22.424
+    },
+    {
+     "speaker": "0",
+     "start": 23.622,
+     "end": 29.647
+    },
+    {
+     "speaker": "1",
+     "start": 30.203,
+     "end": 34.372
+    },
+    {
+     "speaker": "0",
+     "start": 35.452,
+     "end": 40.48
+    },
+    {
+     "speaker": "1",
+     "start": 41.543,
+     "end": 43.433
+    },
+    {
+     "speaker": "0",
+     "start": 44.446,
+     "end": 49.39
+    },
+    {
+     "speaker": "1",
+     "start": 50.167,
+     "end": 57.76
+    },
+    {
+     "speaker": "0",
+     "start": 58.655,
+     "end": 62.536
+    },
+    {
+     "speaker": "1",
+     "start": 63.532,
+     "end": 66.991
+    },
+    {
+     "speaker": "0",
+     "start": 68.189,
+     "end": 73.707
+    },
+    {
+     "speaker": "1",
+     "start": 74.264,
+     "end": 78.432
+    },
+    {
+     "speaker": "0",
+     "start": 79.512,
+     "end": 84.541
+    },
+    {
+     "speaker": "1",
+     "start": 85.115,
+     "end": 86.971
+    },
+    {
+     "speaker": "0",
+     "start": 88.034,
+     "end": 92.962
+    },
+    {
+     "speaker": "1",
+     "start": 94.092,
+     "end": 100.977
+    }
+   ],
+   "der": 0.12069506961164032,
+   "miss": 1124,
+   "falseAlarm": 29,
+   "confusion": 0,
+   "speakers": 2,
+   "mapping": {
+    "0": "A",
+    "1": "B"
+   }
+  },
+  {
+   "name": "sherpa pyannote-3.0 + WeSpeaker resnet34 (automatic speaker count)",
+   "predicted": [
+    {
+     "speaker": "0",
+     "start": 0.554,
+     "end": 5.482
+    },
+    {
+     "speaker": "1",
+     "start": 6.629,
+     "end": 13.244
+    },
+    {
+     "speaker": "0",
+     "start": 14.071,
+     "end": 17.969
+    },
+    {
+     "speaker": "1",
+     "start": 18.965,
+     "end": 22.424
+    },
+    {
+     "speaker": "0",
+     "start": 23.622,
+     "end": 29.647
+    },
+    {
+     "speaker": "1",
+     "start": 30.203,
+     "end": 34.372
+    },
+    {
+     "speaker": "0",
+     "start": 35.452,
+     "end": 40.48
+    },
+    {
+     "speaker": "1",
+     "start": 41.543,
+     "end": 43.433
+    },
+    {
+     "speaker": "0",
+     "start": 44.446,
+     "end": 49.39
+    },
+    {
+     "speaker": "1",
+     "start": 50.167,
+     "end": 57.76
+    },
+    {
+     "speaker": "0",
+     "start": 58.655,
+     "end": 62.536
+    },
+    {
+     "speaker": "1",
+     "start": 63.532,
+     "end": 66.991
+    },
+    {
+     "speaker": "0",
+     "start": 68.189,
+     "end": 73.707
+    },
+    {
+     "speaker": "1",
+     "start": 74.264,
+     "end": 78.432
+    },
+    {
+     "speaker": "0",
+     "start": 79.512,
+     "end": 84.541
+    },
+    {
+     "speaker": "1",
+     "start": 85.115,
+     "end": 86.971
+    },
+    {
+     "speaker": "0",
+     "start": 88.034,
+     "end": 92.962
+    },
+    {
+     "speaker": "1",
+     "start": 94.092,
+     "end": 100.977
+    }
+   ],
+   "der": 0.12069506961164032,
+   "miss": 1124,
+   "falseAlarm": 29,
+   "confusion": 0,
+   "speakers": 2,
+   "mapping": {
+    "0": "A",
+    "1": "B"
+   }
+  }
+ ]
+}

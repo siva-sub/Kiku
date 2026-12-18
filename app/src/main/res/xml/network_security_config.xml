@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android's network-security-config cannot express RFC1918/ULA address ranges or a host the reader types
+  later. Cleartext is therefore permitted at the platform layer, but this is not the app's policy:
+  ProviderGateway + EndpointPolicy accept an http endpoint only when the profile explicitly opted in,
+  the textual host is private, and LocalDestinationGuard has verified that every resolved address is
+  private immediately before the request. Cloud profiles remain HTTPS-only, local requests bypass proxies,
+  and redirects are refused. Model downloads stay HTTPS-only in HttpFetcher. No trust anchors are weakened.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

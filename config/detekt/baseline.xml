@@ -1,0 +1,124 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues></ManuallySuppressedIssues>
+  <CurrentIssues>
+    <ID>ComplexCondition:AssistancePreference.kt$noOutput &amp;&amp; noEgress &amp;&amp; !stale &amp;&amp; voiceHints.isEmpty()</ID>
+    <ID>ComplexCondition:CleanupRules.kt$CleanupRules$score &lt; threshold &amp;&amp; (best == null || score &lt; best.score) &amp;&amp; !CleanupProtection.hasScriptMix(candidate, key)</ID>
+    <ID>ComplexCondition:CleanupStage.kt$CleanupStage$source != UtteranceSource.ASR || correctedText != null || hiddenByUser || droppedReason != null</ID>
+    <ID>ComplexCondition:FileQueue.kt$FileQueue$closed || items.isEmpty() || items.size &gt; limit - waiting.size || items.distinct().size != items.size || items.any { it == current || it in waiting }</ID>
+    <ID>ComplexCondition:LiveFinalCoverage146.kt$LiveFinalCoverage146$line.id in windowOnlyIds || line.partialRawWordTimings != null || !line.hasInterval() || line.displayText.isBlank()</ID>
+    <ID>ComplexCondition:MainActivity.kt$MainActivity$intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE || (intent.action == Intent.ACTION_VIEW &amp;&amp; intent.data?.scheme == "content")</ID>
+    <ID>ComplexCondition:ProviderTurns.kt$ProviderTurns$label == null || line.sessionId != session || line.stream != stream || line != visible[id] || line.hiddenByUser || line.source != UtteranceSource.ASR || line.droppedReason != null</ID>
+    <ID>ComplexCondition:SelectiveVerifier.kt$SelectiveVerifier$model == null || disabled || hint == null || voice.size &lt; 24_000</ID>
+    <ID>ComplexCondition:SpeechContext.kt$line.speechCues.isEmpty() || line.hiddenByUser || line.droppedReason != null || line.source == UtteranceSource.MANUAL || line.displayText.isBlank()</ID>
+    <ID>ComplexCondition:TokenWords.kt$TokenWords.MutableWord$pieceStart == null || pieceDuration == null || start &lt; previousStart || pieceDuration &gt; Long.MAX_VALUE - pieceStart</ID>
+    <ID>ComplexCondition:TranscriptAlignment.kt$!evidence || name != null &amp;&amp; name != identity || shared &lt; 1_000 || shared.toDouble() / (row.endMs - row.startMs) &lt; 0.85</ID>
+    <ID>CyclomaticComplexMethod:AsrTurns.kt$AsrTurns$fun speechText(words: JsonArray, text: String): String</ID>
+    <ID>CyclomaticComplexMethod:AudioBatch.kt$AudioBatch$@Synchronized fun offer(uris: List&lt;Uri&gt;, language: MeetingLanguage?)</ID>
+    <ID>CyclomaticComplexMethod:AudioImport.kt$AudioImport$suspend fun decode(uri: Uri, target: File, progress: (Double) -&gt; Unit): ImportedAudio</ID>
+    <ID>CyclomaticComplexMethod:AudioImportPolicy.kt$internal fun AppSnapshot.importGate(count: Int = 1): ImportGate</ID>
+    <ID>CyclomaticComplexMethod:AudioImports.kt$@Composable private fun ConfirmAudio( count: Int, current: AppSnapshot, onConfirm: (MeetingLanguage?) -&gt; Unit, dismiss: () -&gt; Unit )</ID>
+    <ID>CyclomaticComplexMethod:ChatScreen.kt$@Composable fun ChatScreen( state: ChatUiState, onScopeChange: (ChatScope) -&gt; Unit, onNewConversation: () -&gt; Unit, onOpenConversation: (String) -&gt; Unit, onSend: (String) -&gt; Unit, onCancel: () -&gt; Unit, onRetry: (String) -&gt; Unit, onDeleteConversation: (String) -&gt; Unit, onCitation: (ChatCitation) -&gt; Unit, onSeek: (String, Long) -&gt; Unit, onDismissError: () -&gt; Unit, modifier: Modifier = Modifier, focusTicket: Long? = null, onSettings: (() -&gt; Unit)? = null, onFind: (suspend (LibraryQuery) -&gt; LibraryHits)? = null, onDraftChange: ((String?, String) -&gt; Unit)? = null, onArchiveConversation: (String) -&gt; Unit = {}, onUnarchiveConversation: (String) -&gt; Unit = {}, onRenameConversation: (String, String) -&gt; Unit = { _, _ -&gt; }, onSetChatTags: (String, List&lt;String&gt;) -&gt; Unit = { _, _ -&gt; }, promptOptions: @Composable () -&gt; Unit = {} )</ID>
+    <ID>CyclomaticComplexMethod:ChatText.kt$fun chatFailureLabel(failure: ChatFailure): String</ID>
+    <ID>CyclomaticComplexMethod:ChatText.kt$fun chatStatusLabel(status: ChatMessageStatus, failure: ChatFailure?): String?</ID>
+    <ID>CyclomaticComplexMethod:InlineTurnEditor.kt$@Composable internal fun TurnEditBar( lines: List&lt;Utterance&gt;, edit: TranscriptEditState, player: SessionPlayer, list: LazyListState, onSave: (Utterance, String) -&gt; Unit )</ID>
+    <ID>CyclomaticComplexMethod:KikuApp.kt$@OptIn(ExperimentalLayoutApi::class) @Composable private fun KikuRoot(controller: AppController, snapshot: AppSnapshot, modifier: Modifier)</ID>
+    <ID>CyclomaticComplexMethod:KikuSurface.kt$@Composable internal fun KikuSurface( controller: AppController, snapshot: AppSnapshot, showOnboarding: Boolean, live: Boolean, openSessionId: String?, openPane: SessionPane, tab: KikuTab, onOpenSession: (String, SessionPane) -&gt; Unit, onCloseSession: () -&gt; Unit, onRequestLeave: () -&gt; Unit, onTab: (KikuTab) -&gt; Unit, chatFocusTicket: Long?, suggestionTicket: Long? )</ID>
+    <ID>CyclomaticComplexMethod:LibraryChatMessages.kt$@Composable fun ChatMessageRow( message: ChatMessage, meetings: List&lt;ChatMeetingChoice&gt;, onRetry: (String) -&gt; Unit, onCitation: (ChatCitation) -&gt; Unit, onSeek: (String, Long) -&gt; Unit, modifier: Modifier = Modifier )</ID>
+    <ID>CyclomaticComplexMethod:LiveFinalCoverage146.kt$LiveFinalCoverage146$fun persist( live: Map&lt;String, Utterance&gt;, final: List&lt;Utterance&gt;, evidence: Map&lt;String, Evidence&gt;, append: (Utterance) -&gt; Boolean )</ID>
+    <ID>CyclomaticComplexMethod:LiveTranscriptionRun.kt$internal suspend fun AppEnvironment.tail( sources: Map&lt;Stream, AudioSource&gt;, live: LiveRuntimes, worker: BufferedSpeechWorker, complete: () -&gt; Boolean, commit: suspend (LiveSegment) -&gt; Unit )</ID>
+    <ID>CyclomaticComplexMethod:MeetingFile.kt$MeetingFile$fun parse(content: String): Parsed</ID>
+    <ID>CyclomaticComplexMethod:MeetingFormatting157.kt$MeetingFormatting157$private fun matchesEdits( source: String, candidate: String, sourceSpans: List&lt;CleanupProtection.Span&gt;, candidateSpans: List&lt;CleanupProtection.Span&gt;, tail: Terminal? ): Boolean</ID>
+    <ID>CyclomaticComplexMethod:ModelsSection.kt$@Composable fun ModelsSection( snapshot: AppSnapshot, onInstall: (String) -&gt; Unit, onInstallGated: (String, String) -&gt; Unit, onCancel: (String) -&gt; Unit, onVerify: (String) -&gt; Unit, onCheckRuntime: (String) -&gt; Unit, onCancelRuntimeCheck: () -&gt; Unit, onDelete: (String) -&gt; Unit, onSelect: (String) -&gt; Unit, onRefresh: () -&gt; Unit, onKroko: (Boolean) -&gt; Unit = {} )</ID>
+    <ID>CyclomaticComplexMethod:OverlapDiarizationScore.kt$OverlapDiarizationScore$fun score( reference: List&lt;Turn&gt;, predicted: List&lt;Turn&gt;, recordingSamples: Long, boundaryToleranceSamples: Long, includeOverlap: Boolean = true ): Report</ID>
+    <ID>CyclomaticComplexMethod:RecordingFinalizer.kt$RecordingFinalizer$@Suppress("TooGenericExceptionCaught") private suspend fun finalLines( slot: AsrSlot, sources: Map&lt;Stream, AudioSource&gt;, spans: List&lt;SpeechSpan&gt;, labels: List&lt;SpeakerSpan&gt;, owners: Map&lt;String, OwnerMatch?&gt;, sessionId: String, old: Map&lt;String, Utterance&gt;, micLabels: MicSpeakerLabels?, untrimmedPlayback: Boolean ): LiveFinalCoverage146.Batch</ID>
+    <ID>CyclomaticComplexMethod:RecordingFinalizer.kt$RecordingFinalizer$suspend fun finish( original: SessionMeta, sources: Map&lt;Stream, AudioSource&gt;, spans: List&lt;SpeechSpan&gt;, owners: Map&lt;String, OwnerMatch?&gt; )</ID>
+    <ID>CyclomaticComplexMethod:ScribeProtocol.kt$ScribeProtocol$fun event(body: String, diarize: Boolean, committed: String? = null): ScribeEvent</ID>
+    <ID>CyclomaticComplexMethod:SelectiveVerifier.kt$SelectiveVerifier$@Suppress("TooGenericExceptionCaught") // Optional loader and decoder failures must not erase speech. internal suspend fun retry( live: LiveSegment, pcm: FloatArray, final: RoutedFinal, slot: SpecialistAsr ): LiveSegment?</ID>
+    <ID>CyclomaticComplexMethod:SessionActions.kt$SessionActions$fun importMeeting(uri: Uri)</ID>
+    <ID>CyclomaticComplexMethod:SessionEvent.kt$SessionEvent.Companion$fun from(line: String): SessionEvent?</ID>
+    <ID>CyclomaticComplexMethod:SpecialistAsr.kt$SpecialistAsr$private fun vote(vote: LanguageVote?)</ID>
+    <ID>CyclomaticComplexMethod:TitleTopicExtractor.kt$TitleTopicExtractor$private fun ranked(lines: Sequence&lt;String&gt;, exclude: Set&lt;String&gt;, allowKeywords: Boolean): Sequence&lt;String&gt;</ID>
+    <ID>CyclomaticComplexMethod:TokenWords.kt$TokenWords$fun observeTokens( tokens: Array&lt;String&gt;, timestamps: FloatArray, durations: FloatArray ): List&lt;WordClockObservation&gt;</ID>
+    <ID>CyclomaticComplexMethod:TranscriptAlignment.kt$private fun consistentName(prior: List&lt;Utterance&gt;, rows: List&lt;Utterance&gt;): SpeakerLabel?</ID>
+    <ID>CyclomaticComplexMethod:TranscriptRow.kt$@Composable fun TranscriptRow( line: Utterance, highlight: LineHighlight, modifier: Modifier = Modifier, onClick: (() -&gt; Unit)? = null, onSpeakerClick: (() -&gt; Unit)? = null, selected: Boolean = false, selectionMode: Boolean = false, onLongClick: (() -&gt; Unit)? = null, onActions: (() -&gt; Unit)? = null, onTimestampClick: (() -&gt; Unit)? = null, onTextTap: ((Int) -&gt; Unit)? = null, overlapAction: (() -&gt; Unit)? = null )</ID>
+    <ID>CyclomaticComplexMethod:TwoPassTranscription.kt$TwoPassTranscription$suspend fun run(streams: List&lt;StreamAudio&gt;): TwoPassResult</ID>
+    <ID>InstanceOfCheckForException:RecordingFinalizer.kt$RecordingFinalizer$failure is CancellationException</ID>
+    <ID>LongMethod:AudioImport.kt$AudioImport$suspend fun decode(uri: Uri, target: File, progress: (Double) -&gt; Unit): ImportedAudio</ID>
+    <ID>LongMethod:ChatScreen.kt$@Composable fun ChatScreen( state: ChatUiState, onScopeChange: (ChatScope) -&gt; Unit, onNewConversation: () -&gt; Unit, onOpenConversation: (String) -&gt; Unit, onSend: (String) -&gt; Unit, onCancel: () -&gt; Unit, onRetry: (String) -&gt; Unit, onDeleteConversation: (String) -&gt; Unit, onCitation: (ChatCitation) -&gt; Unit, onSeek: (String, Long) -&gt; Unit, onDismissError: () -&gt; Unit, modifier: Modifier = Modifier, focusTicket: Long? = null, onSettings: (() -&gt; Unit)? = null, onFind: (suspend (LibraryQuery) -&gt; LibraryHits)? = null, onDraftChange: ((String?, String) -&gt; Unit)? = null, onArchiveConversation: (String) -&gt; Unit = {}, onUnarchiveConversation: (String) -&gt; Unit = {}, onRenameConversation: (String, String) -&gt; Unit = { _, _ -&gt; }, onSetChatTags: (String, List&lt;String&gt;) -&gt; Unit = { _, _ -&gt; }, promptOptions: @Composable () -&gt; Unit = {} )</ID>
+    <ID>LongMethod:KikuApp.kt$@OptIn(ExperimentalLayoutApi::class) @Composable private fun KikuRoot(controller: AppController, snapshot: AppSnapshot, modifier: Modifier)</ID>
+    <ID>LongMethod:ModelsSection.kt$@Composable fun ModelsSection( snapshot: AppSnapshot, onInstall: (String) -&gt; Unit, onInstallGated: (String, String) -&gt; Unit, onCancel: (String) -&gt; Unit, onVerify: (String) -&gt; Unit, onCheckRuntime: (String) -&gt; Unit, onCancelRuntimeCheck: () -&gt; Unit, onDelete: (String) -&gt; Unit, onSelect: (String) -&gt; Unit, onRefresh: () -&gt; Unit, onKroko: (Boolean) -&gt; Unit = {} )</ID>
+    <ID>LongMethod:SessionDetailScreen.kt$@Composable fun SessionDetailScreen( controller: AppController, snapshot: AppSnapshot, document: SessionDocument, initialPane: SessionPane, onBack: () -&gt; Unit, modifier: Modifier = Modifier )</ID>
+    <ID>LongMethod:SessionDetailScreen.kt$@Composable private fun SessionDocumentHosts( controller: AppController, snapshot: AppSnapshot, document: SessionDocument, index: TranscriptIndex, player: SessionPlayer, transcript: List&lt;Utterance&gt;, knownDurationMs: Long?, hasAudio: Boolean, selection: SessionDetailSelection, overlays: SessionOverlayState, edit: TranscriptEditState, onBack: () -&gt; Unit )</ID>
+    <ID>LongMethod:SpeechRuntimes.kt$SpeechRuntimes$@Suppress("CyclomaticComplexMethod", "NestedBlockDepth") // one setup path across provider families suspend fun live( id: String, sources: Map&lt;Stream, AudioSource&gt;, worker: BufferedSpeechWorker, partial: (Stream, String, String) -&gt; Unit ): LiveRuntimes</ID>
+    <ID>LongMethod:TranscriptRow.kt$@Composable fun TranscriptRow( line: Utterance, highlight: LineHighlight, modifier: Modifier = Modifier, onClick: (() -&gt; Unit)? = null, onSpeakerClick: (() -&gt; Unit)? = null, selected: Boolean = false, selectionMode: Boolean = false, onLongClick: (() -&gt; Unit)? = null, onActions: (() -&gt; Unit)? = null, onTimestampClick: (() -&gt; Unit)? = null, onTextTap: ((Int) -&gt; Unit)? = null, overlapAction: (() -&gt; Unit)? = null )</ID>
+    <ID>LoopWithTooManyJumpStatements:AsrTurns.kt$AsrTurns$for</ID>
+    <ID>LoopWithTooManyJumpStatements:ChunkedTurnProjection161.kt$ChunkedTurnProjection161$for</ID>
+    <ID>LoopWithTooManyJumpStatements:CleanupGuard.kt$CleanupProtection$while</ID>
+    <ID>LoopWithTooManyJumpStatements:CleanupStage.kt$CleanupStage$while</ID>
+    <ID>LoopWithTooManyJumpStatements:CrossChunkSpeakers.kt$CrossChunkSpeakers$for</ID>
+    <ID>LoopWithTooManyJumpStatements:EchoAudioGate.kt$EchoAudioGate$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LiteRtDiarization.kt$LiteRtDiarization$for</ID>
+    <ID>LoopWithTooManyJumpStatements:LiveFinalCoverage146.kt$LiveFinalCoverage146$for</ID>
+    <ID>LoopWithTooManyJumpStatements:MeetingYaml.kt$MeetingYaml$for</ID>
+    <ID>LoopWithTooManyJumpStatements:MicSpeakerLabels.kt$MicSpeakerLabels$for</ID>
+    <ID>LoopWithTooManyJumpStatements:ProviderTurns.kt$ProviderTurns$for</ID>
+    <ID>LoopWithTooManyJumpStatements:TimedMeetingTurnSplitter.kt$TimedMeetingTurnSplitter$for</ID>
+    <ID>LoopWithTooManyJumpStatements:TimedMeetingTurnSplitter.kt$TimedMeetingTurnSplitter.DiarizationClock$for</ID>
+    <ID>LoopWithTooManyJumpStatements:TitleTopicExtractor.kt$TitleTopicExtractor$for</ID>
+    <ID>MatchingDeclarationName:AudioImportPolicy.kt$ImportGate</ID>
+    <ID>MaxLineLength:AudioBatch.kt$AudioBatch$LiveTranscriptionRun(env, sessions, providers, assistance).imported(meta, TapeAudioSource(imported.file))</ID>
+    <ID>MaxLineLength:AudioBatch.kt$AudioBatch$if (previous != null &amp;&amp; previous.language != language) return reject("Import language changed. Select files again.")</ID>
+    <ID>MaxLineLength:AudioBatch.kt$AudioBatch$if (s.modelChecks.runningPackId != null || s.notesProgress != null) return reject("Wait for processing to finish")</ID>
+    <ID>MaxLineLength:AudioBatch.kt$AudioBatch$if (state.modelChecks.runningPackId != null || state.notesProgress != null) return reject("Finish processing first")</ID>
+    <ID>MaxLineLength:AudioImport.kt$AudioImport$val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0</ID>
+    <ID>MaxLineLength:AudioImport.kt$PcmConsumer$check(!wroteSamples) { "The file changes sample rate mid-track; import was stopped instead of losing time alignment" }</ID>
+    <ID>MaxLineLength:AudioImport.kt$PcmConsumer$val</ID>
+    <ID>MaxLineLength:CalendarNames.kt$CalendarNames$private</ID>
+    <ID>MaxLineLength:CalendarNames.kt$CalendarNames$val</ID>
+    <ID>MaxLineLength:CalendarNames.kt$ScheduledMeeting$data</ID>
+    <ID>MaxLineLength:CatalogueAsrDeliverables.kt$CatalogueAsrDeliverables$credit = "Polyglot-Lion fine-tune by Knovel Engineering Lab (MIT); LiteRT-LM conversion by sivasub987; recipe by john-rocky."</ID>
+    <ID>MaxLineLength:ChunkedTurnProjection161.kt$ChunkedTurnProjection161$private</ID>
+    <ID>MaxLineLength:KikuCatalogue.kt$KikuCatalogue$description = "English streaming ASR with built-in streaming VBx diarization; MIT weights + CC-BY-4.0 diarization models."</ID>
+    <ID>MaxLineLength:KikuDialogs.kt$else</ID>
+    <ID>MaxLineLength:LiveFinalCoverage146.kt$LiveFinalCoverage146$/** [append] returns true only after a durable write. No explicit supersession is written on final append failure. */</ID>
+    <ID>MaxLineLength:LiveTextCleaner.kt$LiveTextCleaner$if</ID>
+    <ID>MaxLineLength:LiveTextCleaner.kt$LiveTextCleaner$if (MARKER in raw || CleanupProtection.hasScriptMix(raw)) return Result(raw, changed = false, fillersRemoved = 0)</ID>
+    <ID>MaxLineLength:LiveTextCleaner.kt$LiveTextCleaner$private fun literalSequence(text: String)</ID>
+    <ID>MaxLineLength:MeetingDetector.kt$MeetingDetector$if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return</ID>
+    <ID>MaxLineLength:MeetingDetector.kt$MeetingDetector$notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Meeting prompts", NotificationManager.IMPORTANCE_DEFAULT))</ID>
+    <ID>MaxLineLength:MeetingLanguages.kt$detail = "DiariZen checks overlaps. Conv-TasNet tries short clips first, then SepFormer. Noncommercial only."</ID>
+    <ID>MaxLineLength:MicSpeakerLabels.kt$MicSpeakerLabels$it.startMs &gt;= 0 &amp;&amp; it.endMs &gt; it.startMs &amp;&amp; (it.speaker == SpeakerLabel.Them || it.speaker is SpeakerLabel.Remote)</ID>
+    <ID>MaxLineLength:ModelGroups.kt$ModelGroups$"The installed local diarization model labels voices after recording, including microphone-only meetings. "</ID>
+    <ID>MaxLineLength:OverlapDiarizationScore.kt$OverlapDiarizationScore$require(reference.none { it.speaker == null }) { "A reference speaker must have an identity within this recording" }</ID>
+    <ID>MaxLineLength:OverlapDiarizationScore.kt$OverlapDiarizationScore$val derMap = maxAssignment(Array(n) { a -&gt; DoubleArray(n) { b -&gt; shared.getOrNull(a)?.getOrNull(b)?.toDouble() ?: 0.0 } })</ID>
+    <ID>MaxLineLength:OverlapDiarizationScore.kt$OverlapDiarizationScore$val labelMap = r.indices.filter { derMap[it] &lt; p.size &amp;&amp; shared[it][derMap[it]] &gt; 0 }.associate { p[derMap[it]] to r[it] }</ID>
+    <ID>MaxLineLength:ProductionAppController.kt$ProductionAppController$override fun rerunTranscript(sessionId: String, language: MeetingLanguage?)</ID>
+    <ID>MaxLineLength:ProductionAppController.kt$ProductionAppController$override fun restoreTranscript(sessionId: String, versionId: String)</ID>
+    <ID>MaxLineLength:RecognitionRuntime.kt$RecognitionRuntime$requireNotNull(native) { "Recognition runtime has not been prepared" }.transcribe(samples, previousContext, options)</ID>
+    <ID>MaxLineLength:RecordingFinalizer.kt$RecordingFinalizer$val</ID>
+    <ID>MaxLineLength:TitleTopicExtractor.kt$TitleTopicExtractor$"pricing"</ID>
+    <ID>MaxLineLength:TranscriptReplay.kt$TranscriptReplay$if (row != null &amp;&amp; row.speaker == expected &amp;&amp; row.endMs &lt;= span.startMs) rows[id] = row.copy(speaker = label)</ID>
+    <ID>MaxLineLength:TranscriptReplay.kt$TranscriptReplay$val verifier = if (env.snapshot.value.krokoEnabled &amp;&amp; active.routedPackId != null) " · Kroko enabled" else ""</ID>
+    <ID>MaxLineLength:TranscriptRow.kt$.</ID>
+    <ID>NestedBlockDepth:BundledFetcher.kt$BundledFetcher$override suspend fun fetch( url: String, offset: Long, sink: ChunkSink, onProgress: (Long, Long) -&gt; Unit, shouldContinue: () -&gt; Boolean ): FetchOutcome</ID>
+    <ID>NestedBlockDepth:LiveTranscriptionRun.kt$internal suspend fun AppEnvironment.tail( sources: Map&lt;Stream, AudioSource&gt;, live: LiveRuntimes, worker: BufferedSpeechWorker, complete: () -&gt; Boolean, commit: suspend (LiveSegment) -&gt; Unit )</ID>
+    <ID>NestedBlockDepth:MeetingFile.kt$MeetingFile$fun parse(content: String): Parsed</ID>
+    <ID>NestedBlockDepth:OverlapDiarizationScore.kt$OverlapDiarizationScore$private fun maxAssignment(weight: Array&lt;DoubleArray&gt;): IntArray</ID>
+    <ID>NestedBlockDepth:PrerecordedSpeech.kt$PrerecordedSpeech$suspend fun transcribe( meta: SessionMeta, pcm: File, target: ProviderClass, staging: Boolean = false ): Pair&lt;String, List&lt;Utterance&gt;&gt;</ID>
+    <ID>NestedBlockDepth:TitleTopicExtractor.kt$TitleTopicExtractor$private fun ranked(lines: Sequence&lt;String&gt;, exclude: Set&lt;String&gt;, allowKeywords: Boolean): Sequence&lt;String&gt;</ID>
+    <ID>ReturnCount:AudioBatch.kt$AudioBatch$@Synchronized fun offer(uris: List&lt;Uri&gt;, language: MeetingLanguage?)</ID>
+    <ID>ReturnCount:AudioBatch.kt$AudioBatch$@Synchronized fun replay(id: String, language: MeetingLanguage?)</ID>
+    <ID>ReturnCount:VoiceAttribution.kt$VoiceAttribution$suspend fun routed(segment: LiveSegment): Routed?</ID>
+    <ID>SpreadOperator:MeetingPatch.kt$MeetingPatch$("---", *changes.map { (k, v) -&gt; "$k: ${MeetingYaml.quote(v)}" }.toTypedArray(), "---", "", content)</ID>
+    <ID>SwallowedException:RealModelRuntimeProbes.kt$RealModelRuntimeProbes.&lt;no name provided&gt;$missing: ClassNotFoundException</ID>
+    <ID>SwallowedException:SpeechRuntimes.kt$SpeechRuntimes$missing: ClassNotFoundException</ID>
+    <ID>SwallowedException:SpeechRuntimes.kt$SpeechRuntimes.Companion$missing: ClassNotFoundException</ID>
+    <ID>ThrowsCount:LiveTranscriptionRun.kt$LiveTranscriptionRun$@Suppress("CyclomaticComplexMethod", "NestedBlockDepth", "TooGenericExceptionCaught") private suspend fun run( meta: SessionMeta, sources: Map&lt;Stream, AudioSource&gt;, recording: Boolean, complete: () -&gt; Boolean, finalMeta: () -&gt; SessionMeta )</ID>
+    <ID>TooGenericExceptionCaught:RecognitionRuntime.kt$RecognitionRuntime$failure: Exception</ID>
+    <ID>TooGenericExceptionCaught:RecordingFinalizer.kt$RecordingFinalizer$failure: Exception</ID>
+    <ID>TooGenericExceptionCaught:RecordingFinalizer.kt$RecordingFinalizer$failure: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:SpeechRuntimes.kt$SpeechRuntimes$failure: Exception</ID>
+    <ID>UnusedParameter:RecordingFinalizer.kt$RecordingFinalizer$spans: List&lt;SpeechSpan&gt;</ID>
+  </CurrentIssues>
+</SmellBaseline>

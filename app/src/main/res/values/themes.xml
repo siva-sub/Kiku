@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kiku draws itself in Compose; this only removes the platform action bar and sets the first-frame paper. -->
+<resources>
+    <style name="Theme.Kiku" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F7F3EA</item>
+        <item name="android:colorAccent">#C2410C</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

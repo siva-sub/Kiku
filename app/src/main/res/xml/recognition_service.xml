@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  RecognitionService metadata (docs/design/android-api-contracts.md): the platform reads this to offer Kiku as a
+  recogniser. No settings activity yet; the recogniser is selectable as default when an ASR engine is installed.
+-->
+<recognition-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:selectableAsDefault="true" />
