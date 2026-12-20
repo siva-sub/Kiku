@@ -6,10 +6,18 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/siva-sub/Kiku/releases/latest">Check for the Kiku APK</a></strong> ·
+  <strong><a href="https://github.com/siva-sub/Kiku/releases/download/v0.1.8/Kiku-0.1.8-arm64.apk">Download Kiku for Android (.apk)</a></strong> ·
   <a href="https://kiku.here/#how-it-works">Watch the film</a> ·
   <a href="docs/GUIDE.md">User guide</a> ·
   <a href="docs/MODELS.md">Model credits</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/siva-sub/Kiku/releases/latest"><img alt="Latest APK release" src="https://img.shields.io/github/v/release/siva-sub/Kiku?label=APK&amp;color=5758ae"></a>
+  <a href="https://github.com/siva-sub/Kiku/releases"><img alt="APK downloads" src="https://img.shields.io/github/downloads/siva-sub/Kiku/total?label=downloads&amp;color=386958"></a>
+  <a href="https://kiku.here/guides/install/"><img alt="Android 12 or newer, arm64" src="https://img.shields.io/badge/Android-12%2B%20%C2%B7%20arm64-26704f?logo=android&amp;logoColor=white"></a>
+  <a href="https://github.com/siva-sub/Kiku/actions/workflows/android-ci.yml"><img alt="Android CI" src="https://github.com/siva-sub/Kiku/actions/workflows/android-ci.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="Source: AGPL-3.0" src="https://img.shields.io/badge/source-AGPL--3.0-515b77"></a>
 </p>
 
 ![Kiku on Android: two people speak at once, a waveform marks the words “The 40-seat tier is the floor”, and personal notes sit above summary versions.](docs/images/meeting.png)
@@ -22,9 +30,9 @@
   <a href="docs/images/sessions.png">Sessions</a>
 </p>
 
-**Android 12 or newer · arm64.** When an APK is available, open [Releases](https://github.com/siva-sub/Kiku/releases) on your phone and download the `.apk` under **Assets**. The source archives aren’t installers.
+**Android 12 or newer · arm64.** [Download the APK](https://github.com/siva-sub/Kiku/releases/download/v0.1.8/Kiku-0.1.8-arm64.apk) on your phone and open it. The installer includes all seven local model packs. No account, subscription or second download. [Install guide](https://kiku.here/guides/install/) · [Release notes and checksum](https://github.com/siva-sub/Kiku/releases/tag/v0.1.8)
 
-Open **Settings → Setup & providers** to check which models are ready. The GitHub installer includes local speech, voice matching, meeting notes and file search. You can use them without an API key.
+On first launch, Kiku checks the bundled files on your phone. **Settings → Setup & providers** shows what’s ready.
 
 ## “Can we start with fewer seats?”
 
@@ -67,15 +75,23 @@ For example, keep speech on the phone. For live assistance, choose the OpenAI-co
 
 Check [privacy and security](SECURITY.md) and your provider’s retention terms and fees. A server on your own network still receives data from your phone.
 
-## Why Kiku?
+## Why I built Kiku
 
-In Japanese, **聞く** (*kiku*) means “to listen” or “to hear”. Siva built [NekoSpeak](https://nekospeak.com/) to read text aloud offline on Android. Kiku goes the other way. Inspired by [OpenOats](https://github.com/yazinsai/OpenOats) on the Mac, he wanted a notebook on his phone where he could check a word against the recording without sending the meeting to a server.
+I wanted to walk into a meeting and focus on the person talking. If I’m still writing down what someone said a minute ago, I’m already missing what they’re saying now.
+
+I also wanted to keep the recording and my notes on my phone. I didn’t want to pay a monthly subscription for a handful of transcription minutes and then have to watch the clock.
+
+The surprise was how well a phone worked for this. It’s already in my pocket. With everyone’s permission, I can set it on the table and listen. Later, if I’m not sure whether someone said *fourteen* or *forty*, I can tap that line and hear it again.
+
+I built [NekoSpeak](https://nekospeak.com/about/) because I wanted to listen to my books without sending the text to a server. I wanted the same privacy for my meetings. [OpenOats](https://github.com/yazinsai/OpenOats) on the Mac gave me the idea for a meeting notebook. I called mine **Kiku** because 聞く (*kiku*) means “to listen” or “to hear” in Japanese.
+
+If Kiku helps you, please [give it a star on GitHub](https://github.com/siva-sub/Kiku). It helps other people find it.
 
 ## Models and credits
 
 Kiku’s [native Android speech pipeline](docs/ARCHITECTURE.md) can show a draft while it checks language and speaker changes against the same audio. Even a final line can be wrong. In one [test with two synthetic voices](docs/BENCHMARKS.md), “launch” became “lunch.”
 
-For the [Kiku ASR teacher on Hugging Face](https://huggingface.co/sivasub987/kiku-asr-teacher-175m), Siva fine-tuned a 175-million-parameter X-ASR Zipformer on a server. It produced transcripts to help train a smaller speech recogniser. A separate Android experiment tested a converted copy on public audio clips. The app doesn’t use the teacher for live captions.
+I fine-tuned a 175-million-parameter X-ASR Zipformer on a compute server and published [the Kiku speech teacher on Hugging Face](https://huggingface.co/sivasub987/kiku-asr-teacher-175m). I used it to produce training transcripts for a smaller recogniser. I also tried a converted copy on Android. It made fewer errors on one Singapore English sample and more on another English set. The teacher isn’t in the APK. [How I trained and tested it](https://kiku.here/articles/training-kiku-on-android/)
 
 The Android release uses Scicom for live and final speech recognition, Silero for speech detection, pyannote and WeSpeaker for speaker labels, Qwen for notes, and EmbeddingGemma for search. Thanks to soniqo, Unsloth and prithivMLmods for the mobile conversions. Kiku runs them with sherpa-onnx, ONNX Runtime, LiteRT and llama.cpp.
 
@@ -83,4 +99,4 @@ The Android release uses Scicom for live and final speech recognition, Silero fo
 
 ---
 
-[Build from source](docs/BUILD.md) · [Contribute](CONTRIBUTING.md) · [AGPL-3.0 source licence](LICENSE)
+[Contribute](CONTRIBUTING.md) · [Developer documentation](docs/BUILD.md) · [AGPL-3.0 source licence](LICENSE)
