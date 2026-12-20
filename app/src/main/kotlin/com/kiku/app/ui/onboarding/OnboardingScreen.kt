@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.kiku.app.controller.AppController
 import com.kiku.app.controller.AppSnapshot
 import com.kiku.app.controller.ProviderSetting
+import com.kiku.app.controller.offersKroko
 import com.kiku.app.ui.KikuSpacing
 import com.kiku.app.ui.KikuTheme
 import com.kiku.app.ui.captureTierConsequence
@@ -64,7 +65,7 @@ fun OnboardingScreen(
     var step by rememberSaveable { mutableIntStateOf(if (snapshot.consentAccepted) 1 else 0) }
     var editingProvider by remember { mutableStateOf<ProviderSetting?>(null) }
     var showTier by remember { mutableStateOf(false) }
-    val microphone = rememberMicrophonePermission()
+    val microphone = rememberMicrophonePermission { controller.refreshCaptureSettings() }
     val notifications = rememberNotificationPermission()
     val models = if (OfflineSpeech.bundled) "On this device" else "Models and providers"
     val steps = listOf("Consent", "Permissions", models, "First meeting")
@@ -107,7 +108,7 @@ fun OnboardingScreen(
                     snapshot = snapshot,
                     controller = controller,
                     microphoneGranted = microphone.granted,
-                    onChooseTier = { showTier = true },
+                    onChooseTier = { microphone.refresh(); showTier = true },
                     onFinish = controller::completeSetup
                 )
             }
@@ -127,6 +128,7 @@ fun OnboardingScreen(
     if (showTier) {
         CaptureTierSheet(
             current = snapshot.captureTier,
+            microphone = microphone,
             availability = snapshot.captureUi,
             onChoose = controller::chooseCaptureTier,
             onDismiss = { showTier = false }
@@ -189,7 +191,7 @@ private fun ModelsAndProvidersStep(
         SectionHeader(title = "Included on this device", caption = "No model downloads or access tokens needed.")
         SetupModelsStep(snapshot = snapshot, onInstall = onInstall, onCancel = onCancel)
         Spacer(Modifier.height(KikuSpacing.medium))
-        com.kiku.app.ui.setup.KrokoChoice(snapshot, onKroko)
+        if (snapshot.offersKroko) com.kiku.app.ui.setup.KrokoChoice(snapshot, onKroko)
         com.kiku.app.ui.components.QuietToggleRow(
             label = "AI assistance", checked = snapshot.aiEnabled, onCheckedChange = onAssistance,
             detail = "Notes, live prompts and chat. Your own notes and transcription always work."

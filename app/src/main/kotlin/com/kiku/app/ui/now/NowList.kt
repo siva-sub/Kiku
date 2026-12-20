@@ -6,16 +6,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kiku.app.BuildConfig
+import com.kiku.app.controller.AppController
 import com.kiku.app.controller.AppSnapshot
 import com.kiku.app.controller.MeetingSpeechOptions
 import com.kiku.app.ui.KikuTheme
 import com.kiku.app.ui.captureTierConsequence
 import com.kiku.app.ui.captureTierLabel
+import com.kiku.app.ui.components.MicrophoneAccess
 import com.kiku.app.ui.components.PermissionRow
 import com.kiku.app.ui.components.PermissionState
 import com.kiku.app.ui.components.QuietDivider
@@ -24,13 +28,18 @@ import com.kiku.app.ui.components.QuietRecoveryCard
 import com.kiku.app.ui.components.QuietRow
 import com.kiku.app.ui.components.QuietSecondaryButton
 import com.kiku.app.ui.components.QuietSurface
+import com.kiku.app.ui.components.QuietToggleRow
 
 /** The live/idle start region: disc, chosen tier, permission fixes, and the named failure states. */
 internal fun LazyListScope.nowStartItems(
+    controller: AppController,
+    onOpenSession: (String) -> Unit,
     snapshot: AppSnapshot,
     speech: MeetingSpeechOptions?,
     onShowLanguages: () -> Unit,
     onFastOverlapChange: (Boolean) -> Unit,
+    personalMic: Boolean,
+    onPersonalMicChange: (Boolean) -> Unit,
     microphone: PermissionState,
     notifications: PermissionState,
     label: String,
@@ -58,6 +67,15 @@ internal fun LazyListScope.nowStartItems(
             onAccessibilityClick = onAccessibilityStart
         )
     }
+    if (startError != null || snapshot.error != null || snapshot.status !in listOf("", "Ready")) {
+        item(key = "notice") {
+            AppNotice(snapshot, onRefresh = onRefresh, startError = startError, onDismissStart = onDismissError)
+        }
+    }
+    val editable = canStart && !armed
+    if (snapshot.queuedMeetings.isNotEmpty()) {
+        item { SpeechQueue(snapshot, controller, editable, onOpenSession) }
+    }
     item {
         QuietSecondaryButton(
             label = "Import audio",
@@ -71,27 +89,47 @@ internal fun LazyListScope.nowStartItems(
             QuietRow(
                 title = captureTierLabel(snapshot.captureTier),
                 detail = captureTierConsequence(snapshot.captureTier),
-                onClick = onShowTier,
+                onClick = if (armed) null else onShowTier,
                 modifier = Modifier.testTag("capture-tier-row")
             ) {
-                Text("Change", color = KikuTheme.colors.info, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                if (!armed) {
+                    Text("Change", color = KikuTheme.colors.info, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
             }
+            com.kiku.app.ui.settings.MeetingMicChoice(enabled = editable)
+            InputProcessing(snapshot, controller, editable, personalMic) { onPersonalMicChange(false) }
+            PersonalChoice(snapshot, personalMic, onPersonalMicChange, editable && microphone.granted)
             if (speech != null) {
-                QuietDivider()
-                MeetingSpeechRows(speech.languages, onShowLanguages, speech.fastOverlap, onFastOverlapChange)
+                OverlapOptions(snapshot, controller, editable)
+                MeetingSpeechRows(speech.languages, onShowLanguages,
+                    speech.fastOverlap.takeIf { snapshot.overlapEnabled }, onFastOverlapChange)
             }
-            MissingSpeechNotice(snapshot)
+            if (!snapshot.recordOnly) MissingSpeechNotice(snapshot)
         }
     }
+    item { ProcessingOptions(snapshot, controller, editable) }
+    permissionItems(microphone, notifications)
+}
+
+@Composable
+private fun PersonalChoice(
+    snapshot: AppSnapshot, personalMic: Boolean, onPersonalMicChange: (Boolean) -> Unit, enabled: Boolean
+) {
+    if (BuildConfig.AUDIO_QUALITY && !snapshot.recordOnly && !snapshot.roomRecovery) {
+        QuietDivider()
+        QuietToggleRow(
+            label = "Personal mic · this meeting only",
+            detail = "NearField focuses on a close voice instead of standard noise suppression. " +
+                "It may remove other people in the room. The original is kept.",
+            checked = personalMic, onCheckedChange = onPersonalMicChange,
+            enabled = enabled, modifier = Modifier.testTag("personal-mic")
+        )
+    }
+}
+
+private fun LazyListScope.permissionItems(microphone: PermissionState, notifications: PermissionState) {
     if (!microphone.granted) {
-        item {
-            PermissionRow(
-                title = "Microphone access",
-                why = "Allow Kiku to record meetings.",
-                state = microphone,
-                required = true
-            )
-        }
+        item { MicrophoneAccess(microphone) }
     }
     if (!notifications.granted) {
         item {
@@ -101,11 +139,6 @@ internal fun LazyListScope.nowStartItems(
                 state = notifications,
                 required = false
             )
-        }
-    }
-    if (startError != null || snapshot.error != null || snapshot.status !in listOf("", "Ready")) {
-        item(key = "notice") {
-            AppNotice(snapshot, onRefresh = onRefresh, startError = startError, onDismissStart = onDismissError)
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.kiku.app.controller
 
 import com.kiku.pipeline.gateway.Role
+import com.kiku.pipeline.model.KikuCatalogue
 
 internal const val AI_PREFERENCE = "assistance-enabled"
 internal const val KROKO_PREFERENCE = "kroko-2.1-accepted"
@@ -24,9 +25,15 @@ internal fun AppSnapshot.withoutDisabledPrompts(): AppSnapshot {
     )
 }
 
+/** The downloadable verified pack does not include Kroko or its offline licence. */
+internal val AppSnapshot.offersKroko: Boolean
+    get() = models.any { row ->
+        row.pack.id == KikuCatalogue.VERIFIED_FINAL && row.pack.artifacts.any { it.name == "kroko-encoder.onnx" }
+    }
+
 /** In-app acceptance covers this release only. No registration or telemetry. */
 internal fun AppEnvironment.setEnglishFinals(enabled: Boolean) {
-    if (RuntimeBudget.anyCaptureActive(this)) return
+    if (RuntimeBudget.anyCaptureActive(this) || (enabled && !snapshot.value.offersKroko)) return
     val edit = preferences.edit().putBoolean(KROKO_PREFERENCE, enabled)
     if (enabled) {
         val key = "kroko.2.1.ed4e1293ec57ee878b493420f63d92fca5d4d998.dates"

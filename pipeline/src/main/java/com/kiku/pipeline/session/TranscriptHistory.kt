@@ -50,6 +50,35 @@ class TranscriptHistory(private val store: SessionStore) {
         }
     }
 
+    /** Capture under lock, then release the meeting for the entire model run. Preview never writes. */
+    suspend fun previewCleanup(
+        sessionId: String,
+        request: CleanupRequest,
+        progress: (Int, Int) -> Unit = { _, _ -> },
+        clean: suspend (String, List<String>) -> String
+    ): CleanupPreview {
+        val (head, lines) = synchronized(store) {
+            check(store.isActive(sessionId)) { "Cleanup requires a finished meeting" }
+            val state = checkNotNull(load(sessionId))
+            state.head to state.lines
+        }
+        return proposeCleanup(sessionId, head, lines, request, progress, clean)
+    }
+
+    /** Re-read every turn and the version head before a single atomic journal switch (ADR-0028). */
+    fun acceptCleanup(preview: CleanupPreview, approved: Set<String>) {
+        synchronized(store) {
+            val id = preview.sessionId
+            check(store.isActive(id)) { "Cleanup requires a finished meeting" }
+            val state = checkNotNull(load(id))
+            check(state.head == preview.head && state.lines == preview.expected) { "Transcript changed" }
+            val lines = preview.applyTo(state.lines, approved)
+            val imported = if (state.projection.hasTranscriptData) emptyList() else state.lines
+            commit(state, TranscriptActivation(id, System.currentTimeMillis(), state.head,
+                UUID.randomUUID().toString(), "${preview.pass.label} · cleanup", lines, imported))
+        }
+    }
+
     /** A restore is a selection, not a rewind. Every branch retains all of its newer corrections. */
     fun restore(sessionId: String, versionId: String) {
         synchronized(store) {

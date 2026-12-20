@@ -1,6 +1,7 @@
 package com.kiku.app.controller
 
 import android.content.Intent
+import android.content.SharedPreferences
 import com.kiku.app.capture.CaptureApp
 import com.kiku.app.capture.CaptureError
 import com.kiku.app.capture.CaptureErrorCode
@@ -37,6 +38,8 @@ data class CaptureUiState(
     val shizukuStatus: ShizukuStatus = notCheckedShizuku(),
     val managerIntentAvailable: Boolean = false,
     val warnings: List<CaptureSourceWarning> = emptyList(),
+    val noiseSuppression: Boolean = false,
+    val communicationEffects: Boolean = false,
     val error: String? = null
 ) {
     val selectedPackages: List<String>
@@ -107,8 +110,11 @@ internal class CaptureSettingsActions internal constructor(
     private val flowScope: CoroutineScope,
     private val capture: StateFlow<CaptureState>,
     private val managerIntentFactory: () -> Intent?,
-    private val settingsIntentFactory: () -> Intent?
+    private val settingsIntentFactory: () -> Intent?,
+    private val preferences: SharedPreferences? = null
 ) {
+    private var suppressNoise = preferences?.getBoolean(SUPPRESSION, false) == true
+    private var communication = preferences?.getBoolean(COMMUNICATION, false) == true
     private var currentScope = scopes.load()
     private var catalogCache: List<CaptureApp> = emptyList()
     private var availabilityCache: List<TierAvailability> = CaptureUiState.uncheckedTiers()
@@ -129,7 +135,8 @@ internal class CaptureSettingsActions internal constructor(
         flowScope = env.scope,
         capture = env.capture.state,
         managerIntentFactory = { ShizukuIntents.managerLaunchIntent(env.context) },
-        settingsIntentFactory = { ShizukuIntents.appSettingsIntent(env.context) }
+        settingsIntentFactory = { ShizukuIntents.appSettingsIntent(env.context) },
+        preferences = env.preferences
     )
 
     /** Registers the Shizuku listeners and starts publishing the platform facts. Idempotent; never requests access. */
@@ -141,13 +148,12 @@ internal class CaptureSettingsActions internal constructor(
         setup.start()
         statusJob = flowScope.launch {
             setup.status.collect {
-                availabilityCache = CaptureTier.entries.map(availabilityOf)
                 managerAvailable = managerIntentFactory() != null
-                publish()
+                refresh()
             }
         }
         captureJob = flowScope.launch { capture.collect { publish() } }
-        refresh()
+        refresh(includeCatalog = true)
     }
 
     /** Removes every listener and stops publishing; late setup callbacks cannot revive a dismissed surface. */
@@ -163,17 +169,31 @@ internal class CaptureSettingsActions internal constructor(
         setup.release()
     }
 
-    /** Re-reads the persisted scope, the launcher catalog and every tier's current availability. */
-    fun refresh() {
-        currentScope = scopes.load()
-        catalogCache = scopes.catalog()
+    /** Permission callbacks and picker taps only need fresh tier facts, not a launcher app scan. */
+    fun refresh(includeCatalog: Boolean = false) {
+        if (includeCatalog) {
+            currentScope = scopes.load()
+            catalogCache = scopes.catalog()
+            managerAvailable = managerIntentFactory() != null
+            setup.refresh()
+        }
         availabilityCache = CaptureTier.entries.map(availabilityOf)
-        managerAvailable = managerIntentFactory() != null
-        setup.refresh()
         publish()
     }
 
     fun loadScope(): CaptureScope = scopes.load()
+
+    fun setNoiseSuppression(enabled: Boolean) {
+        preferences?.edit()?.putBoolean(SUPPRESSION, enabled)?.apply()
+        suppressNoise = enabled
+        publish()
+    }
+
+    fun setCommunicationEffects(enabled: Boolean) {
+        preferences?.edit()?.putBoolean(COMMUNICATION, enabled)?.apply()
+        communication = enabled
+        publish()
+    }
 
     /**
      * Persists an explicit scope. An empty [CaptureScope.SelectedApps] is rejected with
@@ -235,6 +255,13 @@ internal class CaptureSettingsActions internal constructor(
         shizukuStatus = setup.status.value,
         managerIntentAvailable = managerAvailable,
         warnings = CaptureSourceWarnings.of(capture.value),
+        noiseSuppression = suppressNoise,
+        communicationEffects = communication,
         error = lastError
     )
+
+    private companion object {
+        const val SUPPRESSION = "capture-noise-suppression"
+        const val COMMUNICATION = "capture-communication-effects"
+    }
 }

@@ -1,5 +1,7 @@
 package com.kiku.app.controller
 
+import com.kiku.app.capture.CapturePhase
+import com.kiku.app.capture.CaptureState
 import com.kiku.core.SessionPhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -107,6 +109,37 @@ class LiveOverlayPolicyTest {
         )
 
         assertFalse(fallback.pauseCapture)
+    }
+
+    @Test
+    fun `returning and resuming the same meeting rearms background pause without repeating a pending command`() {
+        val gate = ControlsPauseGate()
+        val recording = CaptureState(sessionId = active.sessionId, phase = CapturePhase.RECORDING)
+        val current = AppSnapshot(liveSessionId = active.sessionId, phase = SessionPhase.RECORDING)
+        val background = active.copy(appVisible = false, notificationAvailable = false)
+        val foreground = background.copy(appVisible = true)
+
+        repeat(2) {
+            assertTrue(gate.next(background, false, current, recording).pauseCapture)
+            assertFalse(gate.next(background.copy(elapsedMs = 500L), false, current, recording).pauseCapture)
+            assertFalse(gate.next(background.copy(paused = true), false, current.copy(paused = true),
+                recording.copy(phase = CapturePhase.PAUSED, paused = true)).pauseCapture)
+            assertFalse(gate.next(foreground, false, current, recording).pauseCapture)
+        }
+    }
+
+    @Test
+    fun `an old foreground snapshot cannot toggle a paused recorder or another meeting`() {
+        val gate = ControlsPauseGate()
+        val recording = CaptureState(sessionId = active.sessionId, phase = CapturePhase.RECORDING)
+        val current = AppSnapshot(liveSessionId = active.sessionId, phase = SessionPhase.RECORDING)
+        val background = active.copy(appVisible = false, notificationAvailable = false)
+
+        assertFalse(gate.next(background, false, current,
+            recording.copy(phase = CapturePhase.PAUSED, paused = true)).pauseCapture)
+        assertFalse(gate.next(background, false, current, recording.copy(sessionId = "session-b")).pauseCapture)
+        assertFalse(gate.next(background, false, current.copy(liveSessionId = "session-b"), recording).pauseCapture)
+        assertTrue(gate.next(background, false, current, recording).pauseCapture)
     }
 
     @Test

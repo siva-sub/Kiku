@@ -10,14 +10,17 @@ import com.kiku.pipeline.model.KikuCatalogue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Playback-only observations: never joined to transcript evidence, profile data or a cloud request. */
 data class ClipCheck(
     val events: List<SpeechCue> = emptyList(), val expression: String? = null, val problem: String? = null
 )
+
+internal val AppSnapshot.canInspectClips: Boolean
+    get() = models.any { row ->
+        row.installed && row.pack.id == KikuCatalogue.VERIFIED_FINAL && row.pack.artifacts.any { it.playbackOnly }
+    }
 
 internal fun canCheckExpression(rows: List<Utterance>, id: String?, start: Long, end: Long): Boolean {
     if (start < 0 || end - start !in 1000L..6000L) return false
@@ -33,11 +36,11 @@ internal fun canCheckExpression(rows: List<Utterance>, id: String?, start: Long,
         line.startMs <= start && line.endMs >= end
 }
 
-private val serialCheck = Mutex()
 
 private fun AppEnvironment.checkReason(
     doc: SessionDocument, id: String?, start: Long, end: Long, expression: Boolean
 ): String? = when {
+    !snapshot.value.canInspectClips -> "Audio models aren’t available."
     start < 0 || end - start !in 975L..30000L -> "Choose between 1 and 30 seconds."
     expression && !canCheckExpression(doc.transcript, id, start, end) ->
         "Choose 1–6 seconds within one clear speaker’s turn."
@@ -50,7 +53,7 @@ private fun AppEnvironment.checkReason(
 internal suspend fun AppEnvironment.checkClip(
     sessionId: String, id: String?, start: Long, end: Long, expression: Boolean
 ): ClipCheck = withContext(Dispatchers.IO) {
-    serialCheck.withLock {
+    withModelStage(ModelStage.CLIP) withLock@{
         val doc = snapshot.value.document?.takeIf { it.id == sessionId }
         val audio = doc?.audioFile ?: return@withLock ClipCheck(problem = "No saved recording.")
         val reason = checkReason(doc, id, start, end, expression)

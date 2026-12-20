@@ -62,7 +62,7 @@ internal class ProviderModels(
             ) return null
             runCatching { secrets.get(profile) }.getOrNull()
         }
-        return key?.takeIf { it.length in 1..4096 && it.all { char -> char in '!'..'~' } }
+        return key?.takeIf { it.validHeaderKey() }
     }
 }
 

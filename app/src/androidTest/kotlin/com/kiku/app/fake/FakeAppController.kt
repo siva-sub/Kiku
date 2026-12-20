@@ -2,6 +2,7 @@ package com.kiku.app.fake
 
 import android.content.Intent
 import android.net.Uri
+import com.kiku.app.capture.TierAvailability
 import com.kiku.app.controller.AppController
 import com.kiku.app.controller.AppSnapshot
 import com.kiku.app.controller.EnrolmentProgress
@@ -95,7 +96,10 @@ class FakeAppController(
     override fun consumeNavigation(ticket: Long) = update { copy(navigation = null) }
     override fun consumeAudioSeek(ticket: Long) = update { copy(audioSeek = null) }
     override fun chooseCaptureScope(scope: CaptureScope) = update { copy(captureUi = captureUi.copy(scope = scope)) }
-    override fun refreshCaptureSettings() = noteAction("refreshCaptureSettings")
+    override fun refreshCaptureSettings(includeCatalog: Boolean) = noteAction("refreshCaptureSettings")
+    fun publishAvailability(tiers: List<TierAvailability>) = update {
+        copy(captureUi = captureUi.copy(availability = tiers))
+    }
     override fun requestShizukuAccess() = noteAction("requestShizukuAccess")
     override fun openShizukuManager() = noteAction("openShizukuManager")
     override fun setFloatingControlsEnabled(enabled: Boolean) = noteAction("floating:$enabled")
@@ -111,10 +115,17 @@ class FakeAppController(
         update { copy(captureTier = tier) }
     }
 
-    override fun prepareStart() = noteAction("prepareStart")
+    override var pendingCaptureTier: CaptureTier? = null
+        private set
+
+    override fun prepareStart(personalMic: Boolean) {
+        noteAction(if (personalMic) "prepareStart:personal" else "prepareStart")
+        pendingCaptureTier = state.value.captureTier
+    }
 
     override fun commitStart(resultCode: Int, projectionData: Intent?) {
         noteAction("commitStart:$resultCode")
+        pendingCaptureTier = null
         update {
             copy(
                 liveSessionId = "live",
@@ -129,8 +140,11 @@ class FakeAppController(
 
     override fun cancelStart() {
         noteAction("cancelStart")
+        pendingCaptureTier = null
         update { copy(phase = SessionPhase.IDLE, liveSessionId = null) }
     }
+
+    override fun discardRecording(sessionId: String) = noteAction("discard:$sessionId")
 
     override fun stop() {
         noteAction("stop")
@@ -589,11 +603,22 @@ class FakeAppController(
 
     override fun removeTranscriptTurn(sessionId: String, utteranceId: String) {
         noteAction("removeTranscriptTurn:$sessionId:$utteranceId")
+        hideTurns(sessionId, setOf(utteranceId))
+    }
+
+    override fun removeTranscriptTurns(sessionId: String, ids: Set<String>) {
+        noteAction("removeTranscriptTurns:$sessionId:${ids.sorted().joinToString(",")}")
+        hideTurns(sessionId, ids)
+    }
+
+    private fun hideTurns(sessionId: String, ids: Set<String>) {
         val current = documents[sessionId] ?: return
+        val visible = current.transcript.filter { !it.hiddenByUser && it.droppedReason == null }.map { it.id }
+        if (ids.isEmpty() || !visible.containsAll(ids)) return
         recordEdit(sessionId)
         publishEdit(sessionId, corrected(current.copy(
-            transcript = current.transcript.filterNot { it.id == utteranceId },
-            hiddenUtteranceIds = current.hiddenUtteranceIds + utteranceId
+            transcript = current.transcript.filterNot { it.id in ids },
+            hiddenUtteranceIds = current.hiddenUtteranceIds + ids
         )))
     }
 

@@ -8,8 +8,8 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.Settings
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.kiku.app.capture.CaptureNotification
 import com.kiku.app.overlay.FloatingOverlayHost
 import com.kiku.core.SuggestionFeedback
 import kotlinx.coroutines.Job
@@ -43,7 +43,7 @@ internal class LiveOverlayActions(
     private var hostStarted = false
     private var bridgeObserver: Job? = null
     private var captureObserver: Job? = null
-    private var pauseRequestedFor: String? = null
+    private val pauseGate = ControlsPauseGate()
     private var screenReceiverRegistered = false
     private val reads = LiveOverlayReads()
     private val _state = MutableStateFlow(project(Settings.canDrawOverlays(env.context)))
@@ -111,6 +111,7 @@ internal class LiveOverlayActions(
             is LiveSurfaceAction.TogglePause -> bridge.pauseResume()
             is LiveSurfaceAction.ToggleMute -> bridge.toggleMute()
             is LiveSurfaceAction.Stop -> bridge.stop()
+            is LiveSurfaceAction.Discard -> bridge.discardRecording(action.expectedSessionId)
             is LiveSurfaceAction.DismissPrompt -> bridge.feedback(action.suggestionId, SuggestionFeedback.DISMISSED)
             is LiveSurfaceAction.ReadPrompt -> {
                 if (reads.open(snapshot, action.suggestionId, all = false)) publish()
@@ -127,7 +128,7 @@ internal class LiveOverlayActions(
             preferences = preferences.load(),
             appVisible = appVisible,
             overlayAccess = if (canDraw) SurfaceAccess.GRANTED else SurfaceAccess.DENIED,
-            notificationAvailable = notificationsAvailable(),
+            notificationAvailable = CaptureNotification.areNotificationsEnabled(env.context),
             modelHealth = modelHealth(),
             notice = localNotice,
             unreadCount = reads.unreadCount(snapshot),
@@ -161,17 +162,11 @@ internal class LiveOverlayActions(
 
     private fun observeFallback() {
         val projected = state.value
-        if (projected.sessionId != pauseRequestedFor) pauseRequestedFor = null
-        val fallback = controlsFallback(projected, host.isWindowVisible)
+        val fallback = pauseGate.next(projected, host.isWindowVisible, bridge.state.value, env.capture.state.value)
         if (!fallback.pauseCapture) {
             if (projected.appVisible || projected.notificationAvailable) localNotice = null
             return
         }
-        val sessionId = projected.sessionId ?: return
-        if (pauseRequestedFor == sessionId) return
-        if (bridge.state.value.paused) return
-        if (!bridgeAccepts(LiveSurfaceAction.TogglePause(sessionId), bridge.state.value)) return
-        pauseRequestedFor = sessionId
         bridge.pauseResume()
         localNotice = fallback.notice
         _state.value = projected.copy(notice = fallback.notice)
@@ -182,9 +177,6 @@ internal class LiveOverlayActions(
         hostStarted = false
         host.detach()
     }
-
-    private fun notificationsAvailable(): Boolean =
-        NotificationManagerCompat.from(env.context).areNotificationsEnabled()
 
     private fun registerScreenReceiver() {
         if (screenReceiverRegistered) return

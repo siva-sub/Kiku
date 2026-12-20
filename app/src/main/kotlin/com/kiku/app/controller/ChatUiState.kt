@@ -8,6 +8,9 @@ import com.kiku.core.chat.ChatScope
  * playable audio file, so a transcript citation can offer a seek instead of a dead control. */
 data class ChatMeetingChoice(val id: String, val title: String, val hasAudio: Boolean = false)
 
+/** Transient on-device progress; only a validated answer carries generated text. */
+enum class ChatProgress { READING, WRITING, CHECKING }
+
 /**
  * The library-chat projection the UI receives. The controller owns persistence and generation; this type only
  * carries what a screen needs, so Compose never reaches into [com.kiku.pipeline.chat.ChatStore] or a model lease.
@@ -29,5 +32,6 @@ data class ChatUiState(
     /** The unsent composer for [current], or the initial composer when no conversation is open. */
     val draft: String = "",
     /** End input for the departing composer before its final flush or removal. */
-    val switching: Boolean = false
+    val switching: Boolean = false,
+    val progress: ChatProgress? = null
 )

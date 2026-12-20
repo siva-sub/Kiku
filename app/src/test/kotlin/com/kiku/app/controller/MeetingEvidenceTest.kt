@@ -14,6 +14,38 @@ import org.junit.Test
 class MeetingEvidenceTest {
     private val line = Utterance("u1", "meeting", Stream.THEM, SpeakerLabel.Them, "draft",
         startMs = 1_000L, endMs = 2_000L, correctedText = "We agreed to ship on Monday.")
+    private val blocker = line.copy(correctedText = "Security blocked release until the external audit is signed.")
+    private val question = line.copy(id = "u2", startMs = 3_000L, endMs = 5_000L,
+        correctedText = "Can we still ship Friday?")
+
+    @Test
+    fun `the latest question keeps the preceding blocker even with no shared terms`() = runBlocking {
+        val context = MeetingEvidence("meeting", listOf(blocker, question), knowledge())
+        val hits = context.retrieve(question.displayText, 2, 0.35)
+        assertEquals(setOf(blocker.displayText, question.displayText), hits.map { it.text }.toSet())
+        assertEquals(listOf(question.displayText), context.retrieve(question.displayText, 2, 0.75).map { it.text })
+    }
+
+    @Test
+    fun `even a full knowledge result leaves room for the preceding turn not just the question`() = runBlocking {
+        val sources = (1..5).map { Evidence("guide", "Release", "Ship on Friday", 0.9, "k$it") }
+        val hidden = blocker.copy(id = "hidden", hiddenByUser = true, correctedText = "private")
+        val context = MeetingEvidence("meeting", listOf(blocker, hidden, question), knowledge(sources))
+        val hits = context.retrieve(question.displayText, 2, 0.35)
+        assertEquals(2, hits.size)
+        assertEquals(sources.first(), hits.first())
+        assertEquals(blocker.displayText, hits.last().text)
+        assertEquals("turn-1", hits.last().chunkId)
+        assertTrue(context.retrieve(question.displayText, 0, 0.35).isEmpty())
+        assertEquals(sources.take(1), context.retrieve(question.displayText, 1, 0.35))
+    }
+
+    @Test
+    fun `a separate reader query still prioritizes matching documents`() = runBlocking {
+        val sources = listOf(Evidence("guide", "Release", "Ship on Friday", 0.9, "k1"))
+        val context = MeetingEvidence("meeting", listOf(blocker, question), knowledge(sources))
+        assertEquals(sources, context.retrieve("What does the guide say about release?", 3, 0.35))
+    }
 
     @Test
     fun `only visible display text from the requested meeting can become fallback evidence`() = runBlocking {
@@ -55,8 +87,22 @@ class MeetingEvidenceTest {
         assertTrue(live.deadlineMs > quick.deadlineMs)
         assertTrue(live.gateDeadlineMs < live.deadlineMs)
         assertTrue(manual.deadlineMs > live.deadlineMs)
+        assertEquals(160, quick.gateMaxTokens)
+        assertEquals(160, live.gateMaxTokens)
+        assertEquals(80, manual.gateMaxTokens)
+        assertEquals(80, suggestionBudget(false, ThinkingLevel.OFF, true).gateMaxTokens)
         assertEquals(suggestionBudget(false, ThinkingLevel.OFF, true),
             suggestionBudget(false, ThinkingLevel.MAX, true))
+    }
+
+    @Test
+    fun `local budgets allow native prefill without delaying cloud or letting stale suggestions through`() {
+        val manual = suggestionBudget(false, ThinkingLevel.OFF, automatic = false)
+        val automatic = suggestionBudget(false, ThinkingLevel.OFF, automatic = true)
+        assertTrue(manual.deadlineMs > automatic.deadlineMs)
+        assertTrue(automatic.gateDeadlineMs > 2_000)
+        assertTrue(automatic.gateDeadlineMs < automatic.deadlineMs)
+        assertEquals(10_000L, suggestionBudget(true, ThinkingLevel.OFF, automatic = true).deadlineMs)
     }
 
     private fun knowledge(matches: List<Evidence> = emptyList()) = object : Retriever {

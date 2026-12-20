@@ -164,6 +164,19 @@ internal data class MeetingEditEvent(
     }
 }
 
+internal fun Utterance.visibilityEdit(hidden: Boolean): MeetingEditEvent? {
+    if (hiddenByUser == hidden) return null
+    return MeetingEditEvent.operation(sessionId, MeetingEditKind.HIDE_UTTERANCE, utteranceId = id, hidden = hidden)
+}
+
+internal fun MeetingProjection.hideSelection(sessionId: String, ids: Set<String>): MeetingEditEvent? {
+    val selected = visibleSelection(ids)
+    if (selected.isEmpty()) return null
+    // Keep single-turn corrections readable by earlier versions of Kiku.
+    return MeetingEditEvent.operation(sessionId, MeetingEditKind.HIDE_UTTERANCE, hidden = true,
+        utteranceId = selected.singleOrNull(), utteranceIds = if (selected.size > 1) selected else emptyList())
+}
+
 internal fun Utterance.timingEdit(start: Long, end: Long, corrected: String?): MeetingEditEvent? {
     val clean = corrected?.trim()
     require(clean == null || clean.isNotEmpty()) { "a transcript correction cannot be blank" }

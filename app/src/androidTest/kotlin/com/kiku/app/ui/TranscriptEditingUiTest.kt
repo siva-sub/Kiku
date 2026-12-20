@@ -2,21 +2,30 @@ package com.kiku.app.ui
 
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertRangeInfoEquals
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kiku.app.controller.AppSnapshot
@@ -25,12 +34,43 @@ import com.kiku.app.fake.TestData
 import com.kiku.pipeline.audio.Mixdown
 import com.kiku.pipeline.audio.PcmTape
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TranscriptEditingUiTest {
+    @Test fun selectionStartsAtChosenLineAndRangeRemovalIsOneUndo() {
+        openRosterMeeting(TestData.documentWithRoster())
+        compose.onNodeWithTag("turn-actions-u1", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag("turn-action-select").performScrollTo().performClick()
+        compose.onNodeWithTag("transcript-row-u1").assertIsSelected()
+        compose.onNodeWithTag("transcript-row-u3").performClick()
+        compose.onNodeWithTag("transcript-select-range").performClick()
+        compose.onNodeWithTag("transcript-selected-count").assertTextContains("3 selected")
+        compose.onNodeWithTag("transcript-batch-remove").performClick()
+        compose.onNodeWithTag("remove-turn-confirm").performClick()
+        compose.onNodeWithTag("transcript-row-u2").assertDoesNotExist()
+        compose.onNodeWithTag("undo-meeting-edit").performClick()
+        compose.onNodeWithTag("transcript-row-u2").assertExists()
+    }
+
+    @Test fun selectAllClearsAndFindDoesNotEditWords() {
+        val document = TestData.documentWithRoster()
+        openRosterMeeting(document)
+        compose.onNodeWithTag("transcript-select-mode").performClick()
+        compose.onNodeWithTag("transcript-select-all").performClick()
+        compose.onNodeWithTag("transcript-row-u2").assertIsSelected()
+        compose.onNodeWithTag("transcript-select-all").performClick()
+        compose.onNodeWithTag("transcript-selected-count").assertTextContains("0 selected")
+        compose.onNodeWithTag("transcript-cancel-selection").performClick()
+        compose.onNodeWithTag("transcript-find").performClick()
+        compose.onNodeWithTag("transcript-find-query").performTextInput(document.transcript[1].displayText)
+        compose.onNodeWithTag("transcript-row-u2").assertIsSelected()
+        compose.onNodeWithTag("edit-turn-input").assertDoesNotExist()
+    }
+
     @Test
     fun tappingAnOverlapOpensOnlyTheChosenRowAndShowsTheOtherVoice() {
         val document = TestData.documentWithRoster()
@@ -47,6 +87,77 @@ class TranscriptEditingUiTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun tappingWordsSeeksToTheTurnStartWithoutPlayingOrEditing() {
+        val audio = eightSecondRecording()
+        try {
+            val document = TestData.documentWithRoster().copy(audioFile = audio)
+            openRosterMeeting(document)
+            val turn = document.transcript[1]
+            compose.onNodeWithText(turn.displayText, useUnmergedTree = true)
+                .performScrollTo().performTouchInput { click() }
+
+            compose.onNodeWithTag("edit-turn-input").assertDoesNotExist()
+            compose.onNodeWithTag("turn-actions-sheet").assertDoesNotExist()
+            compose.onNodeWithTag("session-play-pause").assertTextContains("Play")
+            val row = compose.onNodeWithTag("transcript-row-${turn.id}").assertIsSelected().fetchSemanticsNode()
+            assertEquals("Seek to this turn", row.config[SemanticsActions.OnClick].label)
+            assertEquals("Edit text", row.config[SemanticsActions.OnLongClick].label)
+            compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+                .assertRangeInfoEquals(ProgressBarRangeInfo(turn.startMs / 8_000f, 0f..1f))
+        } finally {
+            audio.delete()
+        }
+    }
+
+    @Test
+    fun tappingOneOfTwoSimultaneousTurnsKeepsThatTurnSelectedUntilPlaybackMovesOn() {
+        val audio = eightSecondRecording()
+        try {
+            val document = TestData.documentWithRoster()
+            val turns = document.transcript.map {
+                if (it.id == "u1") it.copy(startMs = 3_000, endMs = 5_000) else it
+            }
+            openRosterMeeting(document.copy(audioFile = audio, transcript = turns))
+            compose.onNodeWithTag("transcript-row-u1").performClick().assertIsSelected()
+            compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+                .performSemanticsAction(SemanticsActions.SetProgress) { it(0.8f) }
+            compose.onNodeWithTag("session-transcript").performScrollToIndex(0)
+            compose.onNodeWithTag("transcript-row-u1").assertIsNotSelected()
+        } finally {
+            audio.delete()
+        }
+    }
+
+    @Test
+    fun jumpingBackToTheCurrentTurnAfterScrollingDoesNotRewindAudio() {
+        val audio = eightSecondRecording()
+        try {
+            val turns = List(16) { i ->
+                TestData.line("u$i", "Turn $i", i * 500L).copy(endMs = (i + 1) * 500L)
+            }
+            openRosterMeeting(TestData.document().copy(audioFile = audio, transcript = turns))
+            val scrubber = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+            val midwayThroughTurn = 4_250f / 8_000f
+            scrubber.performSemanticsAction(SemanticsActions.SetProgress) { it(midwayThroughTurn) }
+            compose.onNodeWithTag("session-transcript").performTouchInput { swipeUp() }
+            compose.onNodeWithTag("session-jump-to-line").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("transcript-row-u8").assertIsDisplayed()
+            scrubber.assertRangeInfoEquals(ProgressBarRangeInfo(midwayThroughTurn, 0f..1f))
+        } finally {
+            audio.delete()
+        }
+    }
+
+    @Test
+    fun activatingATurnWithoutAudioSelectsItWithoutEditing() {
+        openRosterMeeting()
+        compose.onNodeWithTag("transcript-row-u2").performSemanticsAction(SemanticsActions.OnClick).assertIsSelected()
+        compose.onNodeWithTag("edit-turn-input").assertDoesNotExist()
+        compose.onNodeWithTag("session-play-pause").assertDoesNotExist()
+        compose.onNodeWithText("No audio saved for playback.").assertIsDisplayed()
+    }
 
     @Test
     fun editOriginalChangeSpeakerRemoveAndUndoRedoUseTheRealCallbacks() {
@@ -126,13 +237,18 @@ class TranscriptEditingUiTest {
         ))
     }
 
+    private fun eightSecondRecording(): File {
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val audio = File.createTempFile("transcript-", ".wav", cache)
+        val samples = ShortArray(8 * PcmTape.SAMPLE_RATE_HZ) { ((it % 80 - 40) * 100).toShort() }
+        Mixdown.writeWav(audio, samples, channels = 1)
+        return audio
+    }
+
     @Test
     fun manualTurnRejectsTimesPastKnownAudioAndMarksTheTurnAdded() {
-        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
-        val audio = File.createTempFile("manual-turn-", ".wav", cache)
+        val audio = eightSecondRecording()
         try {
-            val samples = ShortArray(8 * PcmTape.SAMPLE_RATE_HZ) { ((it % 80 - 40) * 100).toShort() }
-            Mixdown.writeWav(audio, samples, channels = 1)
             val controller = openRosterMeeting(TestData.documentWithRoster().copy(audioFile = audio))
             compose.onNodeWithTag("transcript-add-turn").performClick()
             compose.onNodeWithTag("waveform-track").assertIsDisplayed()
@@ -160,7 +276,7 @@ class TranscriptEditingUiTest {
     @Test
     fun adjustingAnExistingTurnShowsNeighborsAndOnlyChangesTimingAfterSave() {
         val controller = openRosterMeeting()
-        compose.onNodeWithTag("transcript-row-u2").performClick()
+        compose.onNodeWithTag("transcript-row-u2").performSemanticsAction(SemanticsActions.OnLongClick)
         compose.onNodeWithTag("edit-turn-input").performTextReplacement("The floor is forty seats.")
         compose.onNodeWithTag("edit-turn-timing").performClick()
         compose.onNodeWithTag("turn-actions-sheet").assertDoesNotExist()

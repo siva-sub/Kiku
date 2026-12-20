@@ -3,11 +3,13 @@ package com.kiku.app.audio
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.kiku.app.BuildConfig
 import com.kiku.app.capture.M4aMuxer
 import com.kiku.app.files.AudioImport
 import com.kiku.pipeline.audio.PcmTape
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -36,6 +38,29 @@ class WaveformReaderInstrumentedTest {
             val result = M4aMuxer().finalizeAudio(PcmTape(tape), null, encoded)
             assertNull(result.failureReason)
             verifySeek(encoded)
+            val digest = MessageDigest.getInstance("SHA-256")
+            val before = digest.digest(encoded.readBytes())
+            val versions = cleanSavedAudio(context, encoded) { value -> assertTrue(value in 0..99) }
+            assertFalse(versions.useCleaned)
+            assertTrue(before.contentEquals(digest.digest(encoded.readBytes())))
+            val cleaned = requireNotNull(versions.cleaned)
+            verifySeek(cleaned)
+            val encodedClip = requireNotNull(readClip16k(encoded, 2000, 4000))
+            val cleanedClip = requireNotNull(readClip16k(cleaned, 2000, 4000))
+            val aligned = encodedClip.indices.sumOf { encodedClip[it].toDouble() * cleanedClip[it] }
+            val originalPower = encodedClip.sumOf { it.toDouble() * it }
+            assertTrue(aligned > 0.35 * originalPower)
+            if (BuildConfig.AUDIO_QUALITY) {
+                val cleanHash = digest.digest(cleaned.readBytes())
+                val alternatives = cleanSavedAudio(context, encoded, AudioVersion.ENHANCED) { assertTrue(it in 0..99) }
+                val enhanced = requireNotNull(alternatives.enhanced)
+                verifySeek(enhanced)
+                assertEquals(cleaned.length(), enhanced.length())
+                assertTrue(before.contentEquals(digest.digest(encoded.readBytes())))
+                assertTrue(cleanHash.contentEquals(digest.digest(cleaned.readBytes())))
+                assertFalse(cleanHash.contentEquals(digest.digest(enhanced.readBytes())))
+                assertEquals(AudioVersion.ORIGINAL, alternatives.preferred)
+            }
             // Exercise a final partial AAC frame and the last delayed codec buffers as well as a middle seek.
             val decoded = AudioImport(context).decode(Uri.fromFile(encoded), File(dir, "roundtrip.pcm")) {}
             val sourceMs = tape.length() / 32
@@ -43,6 +68,7 @@ class WaveformReaderInstrumentedTest {
         } finally {
             encoded.delete()
             File(dir, "roundtrip.pcm").delete()
+            File(dir, "playback").deleteRecursively()
             tape.delete()
             dir.delete()
         }

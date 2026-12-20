@@ -4,8 +4,6 @@
 package com.kiku.app.controller
 
 import android.net.Uri
-import com.kiku.core.Evidence
-import com.kiku.pipeline.query.Retriever
 import com.kiku.pipeline.retrieval.IndexReport
 import com.kiku.pipeline.retrieval.KnowledgeDocument
 import com.kiku.pipeline.retrieval.KnowledgeIndexStatus
@@ -35,15 +33,23 @@ internal class KnowledgeDiskCache(
     private val texts: TextRuntimes
 ) : AutoCloseable {
 
-    private val index = KnowledgeIndex(
-        FileKnowledgeCacheStore(File(env.context.filesDir, "knowledge/index-cache.bin"))
-    )
+    private val cache = FileKnowledgeCacheStore(File(env.context.filesDir, "knowledge/index-cache.bin"))
+    private val index = KnowledgeIndex(cache)
+    val voyage = MeetingVoyage(env)
     private val mutex = Mutex()
     private val generation = AtomicLong()
     private var indexing: Job? = null
 
     @Volatile
     private var indexedFolder: String? = null
+
+    init {
+        // Runs between stages, never during retrieval. Keep the disk cache and queued folder work.
+        env.releaseKnowledge = {
+            index.close()
+            indexedFolder = null
+        }
+    }
 
     @Volatile
     private var status: String = initialStatus()
@@ -60,11 +66,25 @@ internal class KnowledgeDiskCache(
             return
         }
         invalidate()
+        voyage.clear()
         env.preferences.edit().putString(KEY, uri.toString()).apply()
+        voyage.index.changed()
+        launchIndex()
+    }
+
+    @Synchronized fun refresh() {
+        if (!env.snapshot.value.aiEnabled || RuntimeBudget.anyCaptureActive(env)) return
+        invalidate()
+        launchIndex()
+    }
+
+    private fun launchIndex() {
         val run = generation.get()
         publish("Reading the knowledge folder…")
         indexing = env.work("knowledge-index") {
-            mutex.withLock { runIndexLocked(run, live = RuntimeBudget.anyCaptureActive(env)) }
+            env.withModelStage(ModelStage.INDEX) {
+                mutex.withLock { runIndexLocked(run, live = false) }
+            }
         }
     }
 
@@ -86,9 +106,9 @@ internal class KnowledgeDiskCache(
     }
 
     /** Stop a live recording from inheriting the previous embedding model's resident memory. */
-    fun beginSession() = invalidate()
+    fun beginSession() { voyage.clear(); invalidate() }
 
-    fun endSession() = invalidate()
+    fun endSession() { voyage.clear(); invalidate() }
 
     @Synchronized
     private fun invalidate() {
@@ -99,19 +119,19 @@ internal class KnowledgeDiskCache(
         indexedFolder = null
     }
 
-    fun retriever(sessionId: String?, live: Boolean = false): Retriever = object : Retriever {
-        override suspend fun retrieve(query: String, limit: Int, minScore: Double): List<Evidence> {
-            val run = synchronized(this@KnowledgeDiskCache) { generation.get() }
-            if (!active(run)) return emptyList()
+    fun retriever(sessionId: String?, live: Boolean = false): KnowledgeRetriever =
+        KnowledgeRetriever.scored { query, localTerms, limit, minScore ->
+            val run = synchronized(this) { generation.get() }
+            if (!active(run)) return@scored emptyList()
             if (!ensureIndexed(live || RuntimeBudget.anyCaptureActive(env), sessionId) || !active(run)) {
-                return emptyList()
+                return@scored emptyList()
             }
-            val hits = index.search(query, if (limit > 0) limit else 5, minScore, sessionId ?: KNOWLEDGE_SESSION)
-            return if (active(run)) hits.map { it.chunk.toEvidence(it.score, query) } else emptyList()
+            val hits = index.search(query, if (limit > 0) limit else 5, minScore,
+                sessionId ?: KNOWLEDGE_SESSION, localTerms)
+            if (active(run)) hits else emptyList()
         }
-    }
 
-    override fun close() = invalidate()
+    override fun close() = endSession()
 
     private fun active(run: Long): Boolean = run == generation.get() && env.snapshot.value.aiEnabled
 
@@ -147,10 +167,15 @@ internal class KnowledgeDiskCache(
         if (!active(run)) return null
         val embeddingSession = sessionId ?: if (live) env.snapshot.value.liveSessionId else null
         val liveNow = live || RuntimeBudget.anyCaptureActive(env)
-        val plan = texts.embeddingPlan(embeddingSession ?: KNOWLEDGE_SESSION, liveNow)
+        val snapshot = if (liveNow) cache.load() else null
+        val id = env.selectedPack(com.kiku.core.SlotName.EMBEDDING)?.artifacts?.singleOrNull()?.deliverable?.id
+        val ready = id != null && snapshot?.any { it.embeddingModelId == id } == true
+        val plan = texts.embeddingPlan(embeddingSession ?: KNOWLEDGE_SESSION, liveNow, ready)
         val report = try {
             checkActive(run)
-            index.rebuild(documents.map { KnowledgeDocument(it.key, it.value) }, plan.embedder) { state ->
+            val cachedOnly = liveNow && plan.embedder !is GatewayTextEmbedder
+            index.rebuild(documents.map { KnowledgeDocument(it.key, it.value) }, plan.embedder,
+                cachedOnly = cachedOnly, snapshot = snapshot) { state ->
                 checkActive(run)
                 publish(progress(state))
             }
@@ -198,7 +223,7 @@ internal class KnowledgeDiskCache(
         }
 
     private companion object {
-        const val KEY = "knowledge-folder"
+        const val KEY = KNOWLEDGE_FOLDER
         const val KNOWLEDGE_SESSION = "knowledge-index"
     }
 }

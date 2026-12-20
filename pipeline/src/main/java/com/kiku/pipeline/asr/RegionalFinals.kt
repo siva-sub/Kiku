@@ -14,8 +14,7 @@ class RegionalFinals(
     internal suspend fun retry(live: LiveSegment, pcm: FloatArray): LiveSegment {
         if (failed) return live
         return try {
-            val final = transcribe(pcm).trim()
-            if (final.isEmpty()) live else live.copy(text = final)
+            live.corrected(transcribe(pcm), "Scicom") ?: live
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {

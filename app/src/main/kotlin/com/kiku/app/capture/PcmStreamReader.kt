@@ -1,8 +1,9 @@
-// Platform boundaries catch OEM-thrown runtime exceptions and map them to named CaptureErrors; Error is not caught.
+// Platform reads report OEM exceptions; scheduling and silence metadata are optional.
 @file:Suppress("TooGenericExceptionCaught")
 
 package com.kiku.app.capture
 
+import android.os.Process
 import com.kiku.core.Stream
 import java.io.IOException
 
@@ -72,9 +73,22 @@ class PcmStreamReader(
         }
     }
 
+    private fun requestAudioPriority() {
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+        } catch (_: RuntimeException) {
+            // Scheduling is a hint. A denied priority boost must not interrupt recording.
+        } catch (_: UnsatisfiedLinkError) {
+            // The host SDK exposes the native method without an Android scheduler.
+        }
+    }
+
     private fun runLoop(timing: ReadTiming) {
+        requestAudioPriority()
         val buffer = ShortArray(CaptureAudio.CHUNK_SAMPLES)
+        var consecutive = false
         while (running) {
+            val startedAt = clock.samples()
             val read = try {
                 source.read(buffer)
             } catch (failure: Exception) {
@@ -90,10 +104,12 @@ class PcmStreamReader(
                 return
             }
             if (read == 0) {
+                consecutive = false
                 java.lang.Thread.sleep(READ_RETRY_MS)
                 continue
             }
-            val atSample = samplePosition(read)
+            val atSample = samplePosition(read, startedAt, consecutive)
+            consecutive = true
             try {
                 val appended = tape.append(atSample, buffer, read)
                 timing.record(atSample, read, appended)
@@ -108,9 +124,17 @@ class PcmStreamReader(
         }
     }
 
-    private fun samplePosition(read: Int): Long {
-        val fromClock = (clock.samples() - read).coerceAtLeast(0L)
-        return if (nextSample < 0) fromClock else maxOf(nextSample, fromClock)
+    private fun samplePosition(read: Int, startedAt: Long, consecutive: Boolean): Long {
+        val completedAt = clock.samples()
+        val fromClock = (completedAt - read).coerceAtLeast(0L)
+        // Anchor every start, unmute and interruption, even when shorter than a block.
+        if (!consecutive) return maxOf(nextSample, fromClock)
+        if (fromClock - nextSample < CaptureAudio.CHUNK_SAMPLES) return nextSample
+
+        // A late reader can drain already queued PCM faster than real time. Do not insert
+        // silence for that backlog, but never assume more history than the recorder reserve.
+        val queued = startedAt >= nextSample + read && completedAt - startedAt < read
+        return if (queued) maxOf(nextSample, startedAt - CaptureAudio.RECORD_RESERVE_SAMPLES) else fromClock
     }
 
     /** Only consecutive reads of this run count as clock gaps. Do not count late starts or mute intervals. */
@@ -148,7 +172,13 @@ class PcmStreamReader(
             zeroRunSamples += read
             if (!silentReported && zeroRunSamples >= SILENCE_SAMPLES) {
                 silentReported = true
-                onSilence(stream, true, source.silenced)
+                val silenced = try {
+                    source.silenced
+                } catch (_: RuntimeException) {
+                    // Recording configuration is optional; report only confirmed platform silence.
+                    false
+                }
+                onSilence(stream, true, silenced)
             }
         } else {
             zeroRunSamples = 0

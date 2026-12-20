@@ -100,7 +100,7 @@ class CaptureService : Service() {
                     )
                 )
             }
-            ACTION_STOP -> requestStop()
+            ACTION_STOP -> if (intent.identifier != null && intent.identifier == latest.sessionId) requestStop()
             ACTION_TOGGLE_PAUSE -> togglePause()
             ACTION_TOGGLE_MUTE -> toggleMute()
         }
@@ -152,7 +152,7 @@ class CaptureService : Service() {
     }
 
     private fun commitInBackground() = command {
-        val error = synchronized(commitLock) {
+        synchronized(commitLock) {
             if (commitStarted) return@command
             commitStarted = true
             if (lifecycle.isTearingDown()) return@command
@@ -168,15 +168,10 @@ class CaptureService : Service() {
                 failSession(problem)
                 return@command
             }
-            active.commit()
+            // On failure the session listener owns the terminal transition and rejects stale callbacks.
+            if (active.commit() != null) return@command
         }
-        onMain {
-            if (error != null) {
-                failSession(error)
-            } else {
-                publishCurrent()
-            }
-        }
+        onMain { publishCurrent() }
     }
 
     private fun requestStop() = command {
@@ -264,7 +259,12 @@ class CaptureService : Service() {
     }
 
     private fun sessionListener(token: Long): (CaptureState) -> Unit = { state ->
-        onMain { if (lifecycle.accepts(token)) publish(state) }
+        onMain {
+            if (state.phase == CapturePhase.FAILED && lifecycle.claimFailedPrepare(token)) {
+                foreground.cancelTicker()
+                finishTeardown(state)
+            } else if (lifecycle.accepts(token)) publish(state)
+        }
     }
 
     private fun claimTeardown(): Boolean = synchronized(commitLock) { lifecycle.beginTeardown() }

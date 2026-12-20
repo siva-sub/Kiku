@@ -18,12 +18,15 @@ fun List<Utterance>.speakerGroups(): Map<String, List<Utterance>> =
         .groupBy { it.speaker.storageKey }
 
 /** An explicit selection can correct even an unknown turn, but it must still be visible in its entirety. */
+internal fun MeetingProjection.visibleSelection(ids: Set<String>): List<String> {
+    if (ids.isEmpty() || ids.any { it.isBlank() }) return emptyList()
+    val visible = utterances.filter { !it.hiddenByUser && it.droppedReason == null }.mapTo(HashSet()) { it.id }
+    return if (visible.containsAll(ids)) ids.sorted() else emptyList()
+}
+
 internal fun MeetingProjection.scopeIds(scope: SpeakerCorrectionScope): List<String> {
     return when (scope) {
-        is SpeakerCorrectionScope.Utterances -> {
-            val visible = utterances.filter { !it.hiddenByUser && it.droppedReason == null }.mapTo(HashSet()) { it.id }
-            if (visible.containsAll(scope.utteranceIds)) scope.utteranceIds.sorted() else emptyList()
-        }
+        is SpeakerCorrectionScope.Utterances -> visibleSelection(scope.utteranceIds)
         is SpeakerCorrectionScope.Speaker -> utterances.speakerGroups()[scope.storageKey].orEmpty()
             .map { it.id }.sorted()
     }

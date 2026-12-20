@@ -17,12 +17,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kiku.app.controller.MeetingLanguage
+import com.kiku.app.controller.QualityOverlap
 import com.kiku.app.controller.languageSummary
 import com.kiku.app.ui.KikuTheme
 import com.kiku.app.ui.components.QuietDivider
@@ -51,12 +53,26 @@ internal fun MeetingSpeechRows(
     if (fastOverlap != null) {
         QuietDivider()
         QuietToggleRow(
-            label = "Fast voice separation",
-            detail = "DiariZen checks overlaps. Conv-TasNet tries short clips first, then SepFormer. Noncommercial only.",
+            label = "Fast overlap · short clips",
+            detail = if (fastOverlap) "DiariZen checks timing. Try Conv-TasNet before SepFormer. Noncommercial only."
+                else "Use SepFormer directly. This can take longer.",
             checked = fastOverlap,
             onCheckedChange = onFastOverlapChange,
             modifier = Modifier.testTag("fast-overlap")
         )
+        if (fastOverlap && com.kiku.app.BuildConfig.AUDIO_QUALITY) {
+            val app = LocalContext.current.applicationContext
+            var quality by remember(app) { mutableStateOf(QualityOverlap.enabled(app)) }
+            QuietDivider()
+            QuietToggleRow(
+                label = "Precise overlap · FLA",
+                detail = "Try FLA before fast separation for short overlaps. Slower. " +
+                    "iic · CC BY-NC 4.0 · noncommercial academic research only. No voice identification.",
+                checked = quality,
+                onCheckedChange = { quality = it; QualityOverlap.select(app, it) },
+                modifier = Modifier.testTag("quality-overlap")
+            )
+        }
     }
 }
 

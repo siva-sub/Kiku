@@ -27,39 +27,23 @@ Without an Android SDK, use `./gradlew :core:test :pipeline:test`. Leave `KIKU_H
 
 The [workflow](../.github/workflows/android-ci.yml) runs the [publication checks](../SECURITY.md) on a Git checkout. Existing long files have [size caps](../config/code-standards-baseline.txt). [Detekt’s baseline](../config/detekt/baseline.xml) records existing findings. Shrink both lists when fixing issues.
 
-## Offline editions
+## Build the GitHub APK
 
-These builds are for **private noncommercial evaluation**, not public releases. Review the [model terms](MODELS.md). You must already have the licensed files and specific conversions. The [packager](../scripts/package_offline.py) checks their hashes and never downloads or authenticates.
+There is one public Android package, `com.kiku.app`. The source-only build above is for developers. The [GitHub installer](https://github.com/siva-sub/Kiku/releases) adds the [reviewed local model set](MODELS.md) to that package. Never sign a release with the Android debug key.
 
-| Edition | On-device capabilities | Distinct assets | Model bytes |
-| --- | --- | ---: | ---: |
-| `speech` | Speech, speaker matching, overlap, sound checks and lexical search | 32 | 899,069,504 |
-| `full` | Speech plus Qwen notes and EmbeddingGemma semantic retrieval | 34 | 1,741,442,080 |
-
-Set `ROOT` to an absolute cache directory outside Git containing `kroko/LICENSE-2.1.txt` and the paths listed below. A Full cache builds both editions.
-
-```sh
-export ROOT=/absolute/path/to/licensed-cache
-PYTHONPATH=scripts python3 -B -c 'from package_offline import pins; print(*sorted(pins(True)), sep="\n")'
-```
-
-Full also needs the Android NDK, CMake 3.22.1 and the pinned llama.cpp source. From a Git checkout:
-
-```sh
-git submodule update --init -- ml/llama.cpp
-```
-
-A source ZIP has no Git metadata. For Full, clone `https://github.com/ggml-org/llama.cpp` into `ml/llama.cpp` and check out `620d2225cc436ab0b001e3200e590e3b286ef9ab` there.
+1. Install the NDK and CMake 3.22.1. Run `git submodule update --init -- ml/llama.cpp` (revision `620d2225cc436ab0b001e3200e590e3b286ef9ab`). For a source ZIP, clone [llama.cpp](https://github.com/ggml-org/llama.cpp) into that directory and check out that revision.
+2. Run `python3 -B scripts/package_public.py --sources` to list the ten distinct files. Review the licences before downloading the pinned exports. Use `hf download REPO FILE --revision REVISION` for each entry, then copy the file into an external cache as `SHA256.bin`, substituting the digest from the manifest. Keep downloaded files outside Git.
+3. Set `CACHE` to that directory and `ASSETS` to a **new**, absolute directory outside this checkout. Build without any provider credentials.
 
 ```sh
 set -eu
-EDITION=speech  # or full
-NATIVE=false; if [ "$EDITION" = full ]; then NATIVE=true; fi
-ASSETS=$(python3 -B scripts/package_offline.py "$ROOT" "$EDITION")
-./gradlew --max-workers=3 -Pkiku.offline="$EDITION" -Pkiku.offlineAssets="$ASSETS" \
-  -Pkiku.native="$NATIVE" -Pkiku.localPreview=true -Pkiku.abis=arm64-v8a :app:assembleRelease
-python3 -B scripts/package_offline.py "$ROOT" "$EDITION" \
-  --verify app/build/outputs/apk/release/app-release.apk
+python3 -B scripts/package_public.py --stage "${CACHE:?}" "${ASSETS:?}"
+./gradlew -Pkiku.abis=arm64-v8a -Pkiku.publicBundle=true -Pkiku.native=true \
+  -Pkiku.offlineAssets="$ASSETS" :app:assembleRelease :app:lintRelease
+APK=app/build/outputs/apk/release/app-release-unsigned.apk
+python3 -B scripts/package_public.py --verify "$APK"
 ```
 
-This creates a development-signed preview with its own package ID, **not** a production-signed app. Allow space for the APK, unpacked models and recordings. Keep staged files, signing material and installers outside Git.
+4. Check `zipalign -c -P 16 4` on the unsigned APK. Sign a copy with the release keystore outside the repository. Verify the finished copy using `apksigner verify --verbose --print-certs`, check alignment again and repeat `python3 -B scripts/package_public.py --verify` on the signed APK. Keep the same signing certificate for future upgrades.
+
+The first run verifies and unpacks the models on the phone. No access token or second network download is required. The research-only [packager](../scripts/package_offline.py) is not a release path. Its model selection has different licence requirements.

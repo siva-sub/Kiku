@@ -2,14 +2,13 @@ package com.kiku.app.controller
 
 import android.content.Intent
 import android.net.Uri
+import com.kiku.app.audio.AudioVersion
 import com.kiku.core.CaptureScope
 import com.kiku.core.CaptureTier
-import com.kiku.core.MeetingParticipant
-import com.kiku.core.NoteVersion
 import com.kiku.core.SessionPhase
 import com.kiku.core.SpeakerCorrectionScope
-import com.kiku.core.SpeakerLabel
 import com.kiku.core.SpeakerProfile
+import com.kiku.core.Stream
 import com.kiku.core.Suggestion
 import com.kiku.core.SuggestionFeedback
 import com.kiku.core.TrashedMeeting
@@ -25,7 +24,6 @@ import com.kiku.pipeline.gateway.Role
 import com.kiku.pipeline.gateway.ThinkingLevel
 import com.kiku.pipeline.model.ModelPack
 import com.kiku.pipeline.session.SessionSummary
-import java.io.File
 import kotlinx.coroutines.flow.StateFlow
 
 /** Immutable projections keep Compose independent of service/native resource lifetimes. */
@@ -35,27 +33,6 @@ data class ModelRow(
     val progress: Double? = null,
     val installed: Boolean = false,
     val fitReason: String? = null
-)
-
-data class SessionDocument(
-    val id: String,
-    val title: String,
-    val transcript: List<Utterance>,
-    val audioFile: File?,
-    val myNotes: String = "",
-    val versions: List<NoteVersion> = emptyList(),
-    val selectedVersion: Int = 0,
-    val markdown: String = "",
-    val titleSource: String = "fallback",
-    val participants: List<MeetingParticipant> = emptyList(),
-    /** Distinct diarized voices actually present in the saved transcript (clusters are already normalized). */
-    val detectedSpeakers: List<SpeakerLabel> = emptyList(),
-    val canUndo: Boolean = false,
-    val canRedo: Boolean = false,
-    val notesNeedReview: Boolean = false,
-    val hiddenUtteranceIds: Set<String> = emptySet(),
-    val tags: List<String> = emptyList(),
-    val transcriptVersions: List<com.kiku.pipeline.session.TranscriptVersion> = emptyList()
 )
 
 data class ProviderSetting(
@@ -91,6 +68,7 @@ data class AppSnapshot(
     val remoteLevel: Float = 0f,
     val provisional: String = "",
     val provisionalId: String? = null,
+    val speechDrafts: Map<Stream, SpeechDraft> = emptyMap(),
     val pendingSpeech: List<com.kiku.pipeline.asr.SpeechProgress> = emptyList(),
     val transcript: List<Utterance> = emptyList(),
     val suggestions: List<Suggestion> = emptyList(),
@@ -118,6 +96,11 @@ data class AppSnapshot(
     val reprocessing: Boolean = false,
     val pendingExport: com.kiku.app.files.ExportSource? = null,
     val kbStatus: String = "No knowledge folder selected",
+    val knowledgeLinked: Boolean = false,
+    val voyageReady: Boolean = false,
+    val voyageIndexing: Boolean = false,
+    val voyageActive: Boolean = false,
+    val voyageStatus: String? = null,
     val recoverySessionIds: List<String> = emptyList(),
     val profiles: List<SpeakerProfile> = emptyList(),
     val enrolment: EnrolmentProgress? = null,
@@ -132,6 +115,18 @@ data class AppSnapshot(
     /** Empty means Auto: no recognizer is preloaded. */
     val meetingLanguages: Set<MeetingLanguage> = emptySet(),
     val fastOverlap: Boolean = false,
+    val overlapEnabled: Boolean = true,
+    val roomRecovery: Boolean = false,
+    val searchAvailable: com.kiku.pipeline.gateway.SearchProvider? = null,
+    val searchEnabled: Boolean = false,
+    val searchStatus: String? = null,
+    val recordOnly: Boolean = false,
+    val autoNotes: Boolean = true,
+    val queuedMeetings: List<String> = emptyList(),
+    val lastDecoder: String? = null,
+    val promptStatus: String? = null,
+    val canQueueSpeech: Boolean = false,
+    val speechQueued: Boolean = false,
     val amberNetEnabled: Boolean = true,
     val aiEnabled: Boolean = true,
     val voiceHints: List<VoiceHint> = emptyList(),
@@ -144,10 +139,12 @@ data class AppSnapshot(
 /** Application actions; implementations enqueue work rather than doing I/O on Compose's thread. */
 interface AppController {
     val state: StateFlow<AppSnapshot>
+    val transcriptCleanup: TranscriptCleanupActions? get() = null
     fun refresh()
     fun acknowledgeRecordingConsent()
     fun completeSetup()
     suspend fun findInLibrary(request: LibraryQuery): LibraryHits = LibraryHits(unavailable = true)
+    suspend fun runAudioProcessing(action: suspend () -> Unit) = action()
     suspend fun checkTurnAudio(
         sessionId: String, id: String?, start: Long, end: Long, expression: Boolean
     ): ClipCheck = ClipCheck(problem = "Audio models aren’t available.")
@@ -171,7 +168,10 @@ interface AppController {
     fun consumeNavigation(ticket: Long)
     fun consumeAudioSeek(ticket: Long)
     fun chooseCaptureScope(scope: CaptureScope)
-    fun refreshCaptureSettings()
+    fun setNoiseSuppression(enabled: Boolean) = Unit
+    fun setCommunicationEffects(enabled: Boolean) = Unit
+    /** Recheck tier readiness; opening the picker does not need to enumerate installed apps. */
+    fun refreshCaptureSettings(includeCatalog: Boolean = false)
     fun requestShizukuAccess()
     fun openShizukuManager()
     fun setFloatingControlsEnabled(enabled: Boolean)
@@ -181,6 +181,14 @@ interface AppController {
     fun chooseCaptureTier(tier: CaptureTier)
     fun chooseMeetingLanguages(languages: Set<MeetingLanguage>, amberNetEnabled: Boolean? = null) = Unit
     fun setFastOverlap(enabled: Boolean) = Unit
+    fun setOverlapEnabled(enabled: Boolean) = Unit
+    fun setRoomRecovery(enabled: Boolean) = Unit
+    fun setWebSearch(id: String, provider: com.kiku.pipeline.gateway.SearchProvider?) = Unit
+    fun setRecordOnly(enabled: Boolean) = Unit
+    fun setAutoNotes(enabled: Boolean) = Unit
+    fun queueCurrentSpeech() = Unit
+    fun processQueuedSpeech(id: String) = Unit
+    fun removeQueuedSpeech(id: String) = Unit
     fun setAiEnabled(enabled: Boolean) = Unit
     fun setKrokoEnabled(enabled: Boolean) = Unit
     fun swapSpeakers(sessionId: String, firstKey: String, secondKey: String) = Unit
@@ -193,10 +201,14 @@ interface AppController {
     fun generateNotesWithThinking(sessionId: String, templateId: String, thinking: ThinkingLevel?) =
         generateNotes(sessionId, templateId)
     fun warmLiveSpeech() = Unit
-    fun prepareStart()
+    /** The accepted, uncommitted request, not the preference or a guess based on the session phase. */
+    val pendingCaptureTier: CaptureTier?
+    val pendingCaptureId: String? get() = null
+    fun prepareStart(personalMic: Boolean = false)
     fun commitStart(resultCode: Int = 0, projectionData: Intent? = null)
     fun cancelStart()
     fun stop()
+    fun discardRecording(sessionId: String)
     fun pauseResume()
     fun toggleMute()
     fun openSession(id: String)
@@ -233,7 +245,7 @@ interface AppController {
     fun importAudio(uri: Uri)
     fun importAudioFiles(uris: List<Uri>) { uris.forEach(::importAudio) }
     fun importAudioFiles(uris: List<Uri>, language: MeetingLanguage?) { importAudioFiles(uris) }
-    fun rerunTranscript(sessionId: String, language: MeetingLanguage? = null) = Unit
+    fun rerunTranscript(sessionId: String, language: MeetingLanguage? = null, audio: AudioVersion? = null) = Unit
     fun restoreTranscript(sessionId: String, versionId: String) = Unit
     fun importMeeting(uri: Uri)
     fun exportSession(sessionId: String)
@@ -241,6 +253,9 @@ interface AppController {
     fun finishExport(sessionId: String, options: com.kiku.app.files.ExportOptions, saveTo: Uri? = null) = Unit
     fun chooseNotesFolder(uri: Uri)
     fun chooseKnowledgeFolder(uri: Uri)
+    fun refreshKnowledge() = Unit
+    fun indexWithVoyage(key: String?) = Unit
+    fun setVoyage(id: String, key: String?, rerank: Boolean) = Unit
     fun ask(question: String)
     fun markSuggestionsRead(latestId: String) = Unit
     fun feedback(suggestionId: String, feedback: SuggestionFeedback)
@@ -270,7 +285,9 @@ interface AppController {
     fun retimeTranscriptTurn(
         sessionId: String, utteranceId: String, startMs: Long, endMs: Long, corrected: String? = null
     ) = Unit
-    fun removeTranscriptTurn(sessionId: String, utteranceId: String)
+    fun removeTranscriptTurn(sessionId: String, utteranceId: String) =
+        removeTranscriptTurns(sessionId, setOf(utteranceId))
+    fun removeTranscriptTurns(sessionId: String, ids: Set<String>)
     fun undoMeetingEdit(sessionId: String)
     fun redoMeetingEdit(sessionId: String)
     fun restoreTrashedSession(sessionId: String)

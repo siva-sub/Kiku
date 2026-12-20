@@ -28,6 +28,26 @@ class GroundedQueryEngineTest {
     private val utterances = listOf(utterance("u1", Stream.THEM, "I think enterprise starts at 25 seats"))
 
     @Test
+    fun `spaced file paths get unambiguous gate and answer ids while preserving provenance`() = runTest {
+        val path = "Accounts/Atlas, Q4 [draft].md#1"
+        val source = object : Retriever {
+            override suspend fun retrieve(query: String, limit: Int, minScore: Double) = listOf(
+                evidence.first().copy(chunkId = path), evidence.last().copy(chunkId = "chunk-0")
+            )
+        }
+        val generator = generator(
+            generation = "STATUS: answered\nANSWER: Enterprise starts at 40 seats.\nCITES: chunk-1\nDISAGREES: chunk-1",
+            gate = highGate("chunk-1")
+        )
+        val result = (engine(generator, source).query(pushback()) as QueryOutcome.Answered).result
+        assertEquals(listOf(path), result.citedChunkIds)
+        assertEquals(listOf(path), result.evidence.map { it.chunkId })
+        assertTrue(generator.requests.all { "[chunk-1] pricing.md" in it.prompt && "[chunk-0] sso.md" in it.prompt })
+        val wrong = generator("STATUS: answered\nANSWER: Enterprise starts at 40 seats.\nCITES: Atlas")
+        assertTrue(engine(wrong, source).query(ask("How many seats?")) is QueryOutcome.Insufficient)
+    }
+
+    @Test
     fun `ASK bypasses the gate and returns the cited answer`() = runTest {
         val generator = generator(
             generation = "STATUS\tanswered\nANSWER\tEnterprise starts at 40 seats.\nCITES\tc1"

@@ -53,8 +53,8 @@ data class SuggestionMetrics(
 /**
  * The live coordinator (ADR-0008/0023/0026).
  *
- * A finished utterance is classified before anything is fetched, so a question becomes a RECALL, a claim
- * becomes a PUSHBACK when its perspective allows one, and a topic becomes a SURFACE. The query engine owns
+ * Requests for facts use RECALL; open questions and topics use SURFACE. A claim can become PUSHBACK
+ * when its perspective allows one. The query engine owns
  * retrieval, generation and the gate; this class owns trigger state, perspective eligibility, per-angle
  * cooldowns, feedback and the decision log. ASK goes straight to the engine because the reader asked.
  *
@@ -252,7 +252,7 @@ class LiveSuggestionEngine(
         trigger: TriggerKind, perspective: Perspective, text: String, readerSpoke: Boolean
     ): SuggestionKind = when (trigger) {
         // Help the reader advance their own question instead of treating it as a request made to them.
-        TriggerKind.QUESTION -> if (!readerSpoke && TriggerDetector.asksQuestion(text)) {
+        TriggerKind.QUESTION -> if (!readerSpoke && TriggerDetector.requestsRecall(text)) {
             SuggestionKind.RECALL
         } else {
             SuggestionKind.SURFACE

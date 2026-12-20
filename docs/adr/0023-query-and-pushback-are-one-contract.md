@@ -56,6 +56,15 @@ interchangeable without changing the trust story.
 
 ### Budgets (measured, not aspirational)
 
+**Local runtime amendment (0.1.1).** A six-second decode budget timed out on both cold and warm manual
+questions on the tested mid-range phone. Explicit on-device Ask and library chat now allow 45 seconds,
+including native initialization. Automatic suggestions allow 18 seconds total, including an independent
+9-second scoring call. Superseded and late results are discarded. These are safety limits, not target
+latencies. Only the local path uses compact grammar-constrained answers. Cloud request limits and the
+requirement to validate evidence do not change.
+
+The original planning estimates were:
+
 | Path | Answer cap | Deadline | On overrun |
 |---|--:|--:|---|
 | On-device 0.8B (~45 tok/s measured, flagship only) | 120 tokens | 6 s | return partial + "still thinking" affordance, never a truncated sentence |

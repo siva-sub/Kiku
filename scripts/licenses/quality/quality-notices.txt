@@ -1,0 +1,77 @@
+Kiku 0.1.3 · additional offline models (private evaluation)
+
+This package is for local, noncommercial evaluation only. Do not redistribute.
+See specialists.json for revisions, source paths, model sizes and SHA-256.
+
+FLA-SepReformer-B — iic / DAMO. FLASepformer: Efficient Speech Separation with
+Gated Focused Linear Attention Transformer, Wang et al., Interspeech 2025.
+https://www.isca-archive.org/interspeech_2025/wang25j_interspeech.html
+https://www.modelscope.cn/models/iic/speech_flatsepreformer_separation_temporal_8k_base_libri2mix100
+CC BY-NC 4.0: https://creativecommons.org/licenses/by-nc/4.0/legalcode.en
+The card also restricts use to noncommercial academic research and prohibits biometric
+identification and surveillance with the outputs. No dataset material is supplied.
+Only opt in to Precise overlap if your use meets those conditions. Standard mode uses
+Conv-TasNet / SepFormer. The app does not send FLA separation audio to voice matching.
+
+FRCRN_SE_16K — iic ClearerVoice-Studio. https://www.modelscope.cn/models/iic/ClearerVoice-Studio
+https://github.com/modelscope/ClearerVoice-Studio · Apache License 2.0.
+Modified: offline FP32 ONNX conversion with fixed 32,000-sample windows, real-valued
+transforms and normalized, gain-restored waveform I/O. No change to learned weights.
+DPDFNet2 — Ceva-IP https://huggingface.co/Ceva-IP/DPDFNet · Apache License 2.0.
+
+Attune E4B v2 Q4_0 (external specialist pack only) — https://huggingface.co/cfl4g/attune-gemma4-e4b-gguf
+Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms.
+See https://ai.google.dev/gemma/terms and https://ai.google.dev/gemma/prohibited_use_policy.
+Publisher declares Gemma terms for this derivative. Do not assume redistribution permission from the base.
+
+NearField v5 — https://www.modelscope.cn/models/Kara251/RVC-Fabric-NearField
+Upstream notices follow. See Apache-2.0.txt for the Apache License 2.0 text.
+
+MIT License
+
+Copyright (c) 2026 Turing Mirror
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Near-field speech isolation model (nearfield_v5.onnx)
+
+Architecture
+- FastEnhancer (MIT License): https://github.com/aask1357/fastenhancer
+
+Training datasets
+- AISHELL-3 (Apache License 2.0): https://www.openslr.org/93/
+- VCTK Corpus 0.92 (CC BY 4.0): https://datashare.ed.ac.uk/handle/10283/3443
+- LibriTTS-R (CC BY 4.0): https://www.openslr.org/141/
+- MUSAN (CC BY 4.0): https://www.openslr.org/17/
+- DNS5 Freesound noise (CC0 1.0): https://github.com/microsoft/DNS-Challenge
+- OpenSLR SLR28 RIR_NOISES (Apache License 2.0): https://www.openslr.org/28/
+
+Evaluation datasets (never used in training)
+- AISHELL-1 (Apache License 2.0): https://www.openslr.org/33/
+- THCHS-30 (Apache License 2.0): https://www.openslr.org/18/
+- FLEURS (CC BY 4.0): https://huggingface.co/datasets/google/fleurs
+- JVNV (CC BY-SA 4.0): https://sites.google.com/site/shinnosuketakamichi/research-topics/jvnv_corpus
+- AMI Meeting Corpus (CC BY 4.0): https://groups.inf.ed.ac.uk/ami/corpus/
+- BUT ReverbDB (CC BY 4.0): https://speech.fit.vut.cz/software/but-speech-fit-reverb-database
+
+RVC Fabric Near-Field Speech Isolation (nearfield_v5.onnx)
+
+This model uses the FastEnhancer architecture (MIT License, https://github.com/aask1357/fastenhancer)
+and was trained on commercially licensed open datasets listed in ATTRIBUTION.
+The Apache License 2.0 text for AISHELL-3 and OpenSLR SLR28 is included in THIRD_PARTY_LICENSES.txt.

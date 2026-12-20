@@ -2,6 +2,7 @@ package com.kiku.app.models
 
 import android.app.ActivityManager
 import android.content.Context
+import com.kiku.app.BuildConfig
 import com.kiku.core.FitBudget
 import com.kiku.core.SlotName
 import com.kiku.pipeline.model.DeliverableStore
@@ -31,7 +32,6 @@ import kotlinx.coroutines.sync.withLock
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 
 /** One row of the model manager, projected for the UI and for the controller's install actions. */
 data class ModelPackRow(
@@ -55,7 +55,7 @@ data class ModelPackRow(
 class AndroidModelRepository(context: Context) : Closeable {
 
     private val entries = if (OfflineSpeech.bundled) {
-        OfflineSpeech.packs(com.kiku.app.BuildConfig.OFFLINE_EDITION == "full")
+        OfflineSpeech.packs(full = BuildConfig.OFFLINE_EDITION == "full", publicBundle = BuildConfig.PUBLIC_BUNDLE)
     } else KikuCatalogue.packs
     private val byId = entries.map { it.pack }.associateBy { it.id }
     private val budget = FitBudget(totalMemBytes = totalMemoryBytes(context.applicationContext))
@@ -78,7 +78,7 @@ class AndroidModelRepository(context: Context) : Closeable {
     val usage: StateFlow<StorageUsage> = _usage.asStateFlow()
 
     private val jobs = ConcurrentHashMap<String, Job>()
-    private val issuedLeases = CopyOnWriteArrayList<ModelPackLease>()
+    private val issuedLeases = ActiveModelLeases()
 
     init {
         // One IO worker, in priority order. Restart resumes partial files, never re-copies a ready pack.
@@ -202,7 +202,7 @@ class AndroidModelRepository(context: Context) : Closeable {
     /** Every constituent file is leased, or nothing is. The caller must close the lease. */
     fun lease(packId: String): ModelPackLease? {
         val pack = requirePack(packId)
-        return installer.lease(pack)?.also(issuedLeases::add)
+        return issuedLeases.acquire { installer.lease(pack) }
     }
 
     fun leaseForSlot(slot: SlotName): ModelPackLease? = defaultPack(slot)?.let { lease(it.id) }
@@ -227,8 +227,7 @@ class AndroidModelRepository(context: Context) : Closeable {
         jobs.values.forEach { it.cancel() }
         jobs.keys.forEach { id -> byId[id]?.let(installer::cancel) }
         scope.cancel()
-        issuedLeases.forEach { runCatching { it.close() } }
-        issuedLeases.clear()
+        issuedLeases.close()
     }
 
     private suspend fun installLocked(pack: ModelPack, readToken: String? = null): PackInstallResult {

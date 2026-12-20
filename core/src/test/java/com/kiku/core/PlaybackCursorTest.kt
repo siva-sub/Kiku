@@ -10,6 +10,21 @@ class PlaybackCursorTest {
     private val ready = PlaybackCursor(state = PlaybackState.READY, positionMs = 1_000, durationMs = 10_000)
 
     @Test
+    fun `seeking after playback ends preserves the chosen turn on the next play`() {
+        val ended = ready.copy(state = PlaybackState.ENDED, positionMs = 10_000)
+        val selected = ended.seekTo(4_250)
+        assertEquals(PlaybackState.PAUSED, selected.state)
+        assertEquals(4_250L, selected.play().positionMs)
+    }
+
+    @Test
+    fun `the decoder may still be preparing when the first seek arrives`() {
+        val loading = ready.copy(durationMs = 0L)
+        assertEquals(1_200L, loading.seekTo(1_200).positionMs)
+        assertEquals(0L, loading.seekTo(-1).positionMs)
+    }
+
+    @Test
     fun `a seek is clamped to the session`() {
         assertEquals(0L, ready.seekTo(-500).positionMs)
         assertEquals(10_000L, ready.seekTo(99_000).positionMs)

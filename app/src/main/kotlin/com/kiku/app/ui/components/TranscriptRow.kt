@@ -1,58 +1,67 @@
 package com.kiku.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kiku.app.R
 import com.kiku.app.ui.KikuColors
 import com.kiku.app.ui.KikuTheme
+import com.kiku.app.ui.LocalReduceMotion
 import com.kiku.app.ui.formatClock
+import com.kiku.app.ui.session.TurnIcon
 import com.kiku.app.ui.session.TurnProvenance
-import com.kiku.app.ui.session.provenanceLabel
+import com.kiku.app.ui.session.inputLabel
 import com.kiku.app.ui.session.turnProvenance
 import com.kiku.core.CleanupStatus
 import com.kiku.core.LineHighlight
 import com.kiku.core.SpeakerLabel
 import com.kiku.core.SpeechCue
+import com.kiku.core.Stream
 import com.kiku.core.Utterance
+import com.kiku.core.UtteranceSource
 
 /**
- * One transcript line. [onClick] is present only for final utterances — provisional text is never a seek
- * target or a selection (recording-ux.md). [onLongClick] and [onActions] open the correction actions; the
- * speaker chip is a 48 dp target only when it has an action.
+ * Words and timestamp share one seek target. [onEdit] is an explicit long press; [onActions]
+ * also offers editing without requiring a gesture. Citation previews have no row actions.
  */
 @Composable
 fun TranscriptRow(
@@ -60,111 +69,118 @@ fun TranscriptRow(
     highlight: LineHighlight,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
     onSpeakerClick: (() -> Unit)? = null,
     selected: Boolean = false,
     selectionMode: Boolean = false,
-    onLongClick: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
     onActions: (() -> Unit)? = null,
-    onTimestampClick: (() -> Unit)? = null,
-    onTextTap: ((Int) -> Unit)? = null,
-    overlapAction: (() -> Unit)? = null
+    overlapAction: (() -> Unit)? = null,
+    search: String = "",
+    showSource: Boolean = false
 ) {
     val colors = KikuTheme.colors
-    val bar = barColor(selected, highlight, colors)
-    val background = rowBackground(selected, highlight, colors)
-    val ink = rowInk(highlight, colors)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(background)
-            .testTag("transcript-row-${line.id}")
-            .then(rowGestures(onClick = onClick, onLongClick = onLongClick))
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.width(3.dp).heightIn(min = 44.dp).background(bar))
-        Spacer(Modifier.width(13.dp))
-        Column(Modifier.weight(1f).padding(end = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SpeakerChip(line, onSpeakerClick)
-                Spacer(Modifier.width(6.dp))
-                Box(
-                    Modifier
-                        .heightIn(min = if (onTimestampClick != null) 48.dp else 12.dp)
-                        .then(
-                            if (onTimestampClick != null) {
-                                Modifier.clickable(onClickLabel = "Seek to this turn", onClick = onTimestampClick)
-                            } else {
-                                Modifier
-                            }
-                        ),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Text(
-                        formatClock(line.startMs),
-                        color = colors.inkMuted,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
+    val mark = if (selectionMode) LineHighlight.UPCOMING else highlight
+    val bar = barColor(selected, mark, colors)
+    val backdrop = rowBackground(selected, mark, colors)
+    val active = selected || mark == LineHighlight.SELECTED || mark == LineHighlight.ACTIVE
+    val motion = if (LocalReduceMotion.current) 0 else 130
+    val tint by animateColorAsState(backdrop, tween(motion), label = "turn emphasis")
+    val gestures = turnGestures(onClick, onClickLabel, onEdit,
+        if (selectionMode) selected else mark == LineHighlight.SELECTED)
+    Row(modifier.fillMaxWidth().background(tint).testTag("transcript-row-${line.id}").then(gestures)
+        .drawBehind { if (active) drawRect(bar, size = size.copy(width = 3.dp.toPx())) }
+        .padding(start = 18.dp, end = 6.dp, top = 5.dp, bottom = 13.dp)) {
+        if (selectionMode) SelectionMark(selected)
+        Column(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SpeakerChip(line, onSpeakerClick) }
+                if (showSource) TurnInputIcon(line)
+                Text(formatClock(line.startMs), Modifier.padding(start = 10.dp), color = colors.inkMuted,
+                    fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                if (active && onEdit != null) {
+                    TurnIcon(R.drawable.ic_edit, "Edit text", onEdit, Modifier.testTag("turn-edit-${line.id}"))
                 }
-                ProvenanceChip(line)
-                if (selectionMode) {
-                    Spacer(Modifier.width(6.dp))
-                    QuietChip(
-                        if (selected) "selected" else "select",
-                        tone = if (selected) ChipTone.INFO else ChipTone.NEUTRAL
-                    )
+                if (onActions != null) {
+                    val label = "Actions for ${line.speaker.display} at ${formatClock(line.startMs)}"
+                    TurnIcon(R.drawable.ic_more_vert, label,
+                        onActions, Modifier.testTag("turn-actions-${line.id}"), tint = colors.inkMuted)
                 }
             }
-            Spacer(Modifier.height(2.dp))
-            val hit = remember(line.id) { TextHit() }
-            val tap = rememberUpdatedState(onTextTap)
-            val hold = rememberUpdatedState(onLongClick)
-            Text(
-                line.displayText,
-                onTextLayout = { hit.layout = it },
-                modifier = if (onTextTap == null) Modifier else Modifier.pointerInput(line.id) {
-                    detectTapGestures(
-                        onLongPress = { hold.value?.invoke() },
-                        onTap = { point -> tap.value?.invoke(hit.layout?.getOffsetForPosition(point) ?: 0) }
-                    )
-                },
-                color = ink,
-                fontSize = 15.sp,
-                fontWeight = if (highlight == LineHighlight.ACTIVE) FontWeight.Medium else FontWeight.Normal
-            )
-            SpeechCueCaption(line)
-            if (overlapAction != null) {
-                val mixed = line.speaker == SpeakerLabel.Overlap
-                val label = if (mixed) "Mixed audio · Review timing" else "Overlapping turns · Compare timing"
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("turn-overlap-${line.id}")
-                    .clickable(onClickLabel = label, onClick = overlapAction), contentAlignment = Alignment.CenterStart) {
-                    Text(label, color = if (mixed) colors.warn else colors.live, fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium)
-                }
-            }
-            if (line.cleanupStatus == CleanupStatus.PENDING || line.cleanupStatus == CleanupStatus.FAILED) {
-                Spacer(Modifier.height(2.dp))
-                QuietChip(
-                    if (line.cleanupStatus == CleanupStatus.PENDING) "cleaning" else "cleanup failed",
-                    tone = ChipTone.WARN
-                )
-            }
-        }
-        if (onActions != null) {
-            QuietIconAction(
-                "Transcript turn actions",
-                onActions,
-                modifier = Modifier.testTag("turn-actions-${line.id}")
-            )
-        } else {
-            Spacer(Modifier.width(16.dp))
+            Text(matchingText(line.displayText, search, colors), Modifier.padding(end = 14.dp),
+                color = colors.ink, fontSize = 17.sp, lineHeight = 26.sp,
+                fontWeight = if (mark == LineHighlight.ACTIVE) FontWeight.Medium else FontWeight.Normal)
+            TurnStatus(line, overlapAction)
         }
     }
 }
 
-/** Avoid triggering layout again just to remember the cursor position for a tap. */
-private class TextHit { var layout: TextLayoutResult? = null }
+@Composable
+private fun TurnInputIcon(line: Utterance) {
+    if (line.source != UtteranceSource.ASR) return
+    val icon = if (line.stream == Stream.ME) R.drawable.ic_mic else R.drawable.ic_device_audio
+    Icon(painterResource(icon), inputLabel(line), Modifier.padding(start = 6.dp).size(15.dp),
+        tint = KikuTheme.colors.inkMuted)
+}
+
+private fun turnGestures(
+    onClick: (() -> Unit)?, label: String?, onEdit: (() -> Unit)?, marked: Boolean
+): Modifier = if (onClick == null) Modifier else Modifier
+    .semantics { selected = marked }
+    .combinedClickable(onClick = onClick, onClickLabel = label, onLongClick = onEdit,
+        onLongClickLabel = if (onEdit != null) "Edit text" else null)
+
+@Composable
+private fun SelectionMark(selected: Boolean) {
+    val colors = KikuTheme.colors
+    Box(Modifier.padding(top = 8.dp, end = 12.dp).size(22.dp).clip(CircleShape)
+        .background(if (selected) colors.info else Color.Transparent)
+        .border(1.6.dp, if (selected) colors.info else colors.inkMuted, CircleShape), Alignment.Center) {
+        if (selected) Icon(painterResource(R.drawable.ic_check), null, Modifier.size(16.dp), tint = colors.surface)
+    }
+}
+
+private fun matchingText(text: String, query: String, colors: KikuColors): AnnotatedString = buildAnnotatedString {
+    append(text)
+    if (query.isEmpty()) return@buildAnnotatedString
+    var from = text.indexOf(query, ignoreCase = true)
+    while (from >= 0) {
+        addStyle(SpanStyle(background = colors.warn.copy(alpha = 0.25f), fontWeight = FontWeight.SemiBold),
+            from, from + query.length)
+        from = text.indexOf(query, startIndex = from + query.length, ignoreCase = true)
+    }
+}
+
+@Composable
+private fun TurnStatus(line: Utterance, overlapAction: (() -> Unit)?) {
+    val colors = KikuTheme.colors
+    SpeechCueCaption(line)
+    val origin = turnProvenance(line)
+    val edited = line.correctedText != null
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (edited) Disclosure("edited")
+        if (origin == TurnProvenance.ADDED) {
+            Disclosure("manual")
+            Disclosure("added")
+        } else if (line.source == UtteranceSource.IMPORTED) Disclosure("imported")
+        if (line.cleanupStatus == CleanupStatus.FAILED) Disclosure("cleanup failed")
+        if (line.cleanupStatus == CleanupStatus.PENDING) Disclosure("cleaning")
+    }
+    if (overlapAction != null) {
+        val label = if (line.speaker == SpeakerLabel.Overlap) "Mixed voices" else "Overlap"
+        Row(Modifier.heightIn(min = 48.dp).testTag("turn-overlap-${line.id}")
+            .clickable(onClickLabel = "Compare timing", onClick = overlapAction),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_input_mix), null, Modifier.size(16.dp), tint = colors.info)
+            Text("$label · Compare timing", Modifier.padding(start = 7.dp), color = colors.info, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun Disclosure(label: String) {
+    Text(label, Modifier.padding(top = 3.dp, end = 9.dp), color = KikuTheme.colors.inkMuted, fontSize = 12.sp)
+}
 
 /** Never fold a sound classification into the words, the speaker badge, or the correction field. */
 @Composable
@@ -178,39 +194,6 @@ internal fun SpeechCueCaption(line: Utterance) {
     Text("$provider cue · $label",
         modifier = Modifier.padding(top = 4.dp).testTag("turn-sounds-${line.id}"),
         style = MaterialTheme.typography.bodySmall, color = KikuTheme.colors.inkMuted)
-}
-
-private fun rowGestures(onClick: (() -> Unit)?, onLongClick: (() -> Unit)?): Modifier = when {
-    onClick != null && onLongClick != null -> Modifier.combinedClickable(
-        onClick = onClick,
-        onLongClick = onLongClick
-    )
-    onClick != null -> Modifier.combinedClickable(onClick = onClick)
-    onLongClick != null -> Modifier.combinedClickable(onClick = {}, onLongClick = onLongClick)
-    else -> Modifier
-}
-
-@Composable
-private fun ProvenanceChip(line: Utterance) {
-    val provenance = turnProvenance(line)
-    val edited = line.correctedText != null
-    val label = provenanceLabel(provenance)
-    if (!edited && label == null) return
-    Spacer(Modifier.width(6.dp))
-    if (edited) {
-        QuietChip("edited", tone = ChipTone.INFO)
-        if (label != null && provenance != TurnProvenance.EDITED) Spacer(Modifier.width(4.dp))
-    }
-    if (label != null && provenance != TurnProvenance.EDITED) {
-        QuietChip(
-            label,
-            tone = if (provenance == TurnProvenance.ADDED) ChipTone.SUCCESS else ChipTone.NEUTRAL
-        )
-        if (provenance == TurnProvenance.ADDED) {
-            Spacer(Modifier.width(4.dp))
-            QuietChip("manual", tone = ChipTone.NEUTRAL)
-        }
-    }
 }
 
 @Composable
@@ -239,8 +222,8 @@ fun SpeakerChip(line: Utterance, onClick: (() -> Unit)? = null) {
         Spacer(Modifier.width(6.dp))
         Text(
             line.speaker.display,
-            color = tint,
-            fontSize = 12.sp,
+            color = colors.ink,
+            fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -257,13 +240,10 @@ private fun barColor(selected: Boolean, highlight: LineHighlight, colors: KikuCo
 
 private fun rowBackground(selected: Boolean, highlight: LineHighlight, colors: KikuColors): Color = when {
     selected -> colors.info.copy(alpha = 0.10f)
-    highlight == LineHighlight.ACTIVE || highlight == LineHighlight.SELECTED -> colors.surfaceRaised
+    highlight == LineHighlight.ACTIVE -> colors.live.copy(alpha = 0.065f)
+    highlight == LineHighlight.SELECTED -> colors.info.copy(alpha = 0.075f)
     else -> Color.Transparent
 }
-
-private fun rowInk(highlight: LineHighlight, colors: KikuColors): Color =
-    if (highlight == LineHighlight.READ) colors.inkMuted else colors.ink
-
 
 /** Stable per-label colour: `You` is the owner, `Them` is the remote stream, names hash to a fixed tint. */
 private fun speakerColor(label: SpeakerLabel, colors: KikuColors): Color = when (label) {

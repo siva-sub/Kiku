@@ -3,9 +3,7 @@ package com.kiku.pipeline.gateway
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URI
@@ -59,15 +57,31 @@ open class OpenAiCompatibleClient(
         return chat.decode(response.body, response.bytesOut)
     }
 
+    internal fun search(wire: SearchWire, apiKey: String, onConnect: OnChatConnect): ClientResult<List<SearchHit>> {
+        val key = if (wire.provider == SearchProvider.DEEPSEEK) apiKey else ""
+        val response = request(
+            "POST", wire.provider.endpoint, key, "", "application/json", listOf(wire.body),
+            ProviderClass.NETWORK, onConnect, budget = HttpBudget.SEARCH
+        )
+        return wire.decode(response.body, response.bytesOut, key)
+    }
+
+    internal fun <T> voyage(wire: VoyageWire<T>, key: String, onConnect: OnChatConnect): ClientResult<List<T>> {
+        val response = request("POST", wire.task.endpoint, key, "", "application/json", listOf(wire.body),
+            ProviderClass.NETWORK, onConnect, budget = HttpBudget.VOYAGE)
+        return wire.decode(response.body, response.bytesOut)
+    }
+
     /** Public settings discovery shares the pinned, anonymous request used for connection checks. */
     internal fun openCodeCatalog(go: Boolean): String = catalog(OpenCodeFamily.forPlan(go)).body
 
     internal fun textModels(catalog: TextCatalog, key: String): String =
-        request("GET", catalog.endpoint, key, "/models", null, null, ProviderClass.NETWORK, discovery = true).body
+        request("GET", catalog.endpoint, key, "/models", null, null, ProviderClass.NETWORK,
+            budget = HttpBudget.DISCOVERY).body
 
     internal fun speechModels(service: ProviderClass, key: String): String =
         request("GET", requireNotNull(service.speechEndpoint), key, "/v1/models", null, null, service,
-            discovery = true).body
+            budget = HttpBudget.DISCOVERY).body
 
     private fun catalog(family: OpenCodeFamily): HttpResponse = request(
         method = "GET", baseUrl = family.catalog, apiKey = "", path = "", contentType = null, body = null,
@@ -182,17 +196,17 @@ open class OpenAiCompatibleClient(
         providerClass: ProviderClass,
         onConnect: OnChatConnect? = null,
         goSession: UUID? = null,
-        discovery: Boolean = false
+        budget: HttpBudget = HttpBudget.INFERENCE
     ): HttpResponse {
         var connection: HttpURLConnection? = null
         var transmitted = 0L
         try {
-            connection = openProviderConnection(baseUrl, apiKey, path, providerClass, discovery)
+            connection = openProviderConnection(baseUrl, apiKey, path, providerClass, budget == HttpBudget.DISCOVERY)
             connection.requestMethod = method
             connection.instanceFollowRedirects = false
             connection.useCaches = false
-            connection.connectTimeout = if (discovery) connectTimeoutMs.coerceIn(1, 5_000) else connectTimeoutMs
-            connection.readTimeout = if (discovery) readTimeoutMs.coerceIn(1, 10_000) else readTimeoutMs
+            connection.connectTimeout = budget.connectTimeout(connectTimeoutMs)
+            connection.readTimeout = budget.readTimeout(readTimeoutMs)
             connection.setRequestProperty("Accept", "application/json")
             connection.setRequestProperty("Connection", "close")
             connection.providerHeaders(providerClass, apiKey, goSession)
@@ -209,19 +223,18 @@ open class OpenAiCompatibleClient(
             val code = connection.responseCode
             if (code in 300..399) httpFailure(code, "provider redirect refused", transmitted)
             if (code !in 200..299) httpFailure(code, "provider request failed", transmitted)
-            val limit = when {
-                providerClass.speechEndpoint != null -> minOf(maxResponseBytes, 4 * 1024 * 1024)
-                discovery -> minOf(maxResponseBytes, 512 * 1024)
-                else -> maxResponseBytes
-            }
-            val text = connection.inputStream.use { readLimited(it, transmitted, limit) }
+            val limit = budget.responseLimit(providerClass, maxResponseBytes)
+            val text = connection.inputStream.use { budget.readLimited(it, transmitted, limit) }
             return HttpResponse(text, transmitted)
         } catch (error: IOException) {
-            // HTTP library exceptions may include a returned header or challenge. Never propagate it for speech.
-            if (providerClass.speechEndpoint != null) {
-                throw ProviderTransportException("speech transport failed", bytesOut = transmitted)
+            // HTTP library exceptions may include a returned header or challenge.
+            val operation = when {
+                budget == HttpBudget.VOYAGE -> "Voyage"
+                budget == HttpBudget.SEARCH -> "search"
+                providerClass.speechEndpoint != null -> "speech"
+                else -> throw ProviderTransportException("provider transport failed", error, transmitted)
             }
-            throw ProviderTransportException("provider transport failed", error, transmitted)
+            throw ProviderTransportException("$operation transport failed", bytesOut = transmitted)
         } finally {
             connection?.disconnect()
         }
@@ -252,7 +265,11 @@ open class OpenAiCompatibleClient(
         }
     }
 
-    internal open fun networkConnection(target: URL): HttpURLConnection = target.openConnection() as HttpURLConnection
+    // A missing override in an injected client must fail closed, even across Kotlin module boundaries.
+    protected open fun networkConnection(target: URL): HttpURLConnection {
+        check(javaClass == OpenAiCompatibleClient::class.java) { "Injected clients must define a transport" }
+        return target.openConnection() as HttpURLConnection
+    }
 
     private fun HttpURLConnection.providerHeaders(providerClass: ProviderClass, apiKey: String, goSession: UUID?) {
         if (goSession != null) {
@@ -266,24 +283,6 @@ open class OpenAiCompatibleClient(
                 else -> setRequestProperty("Authorization", "Bearer $apiKey")
             }
         }
-    }
-
-    private fun readLimited(input: InputStream, bytesOut: Long, limit: Int): String {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(8 * 1024)
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) break
-            if (out.size() + read > limit) {
-                throw ProviderProtocolException(
-                    "provider response is too large",
-                    bytesOut,
-                    ProviderFailureCode.RESPONSE_TOO_LARGE
-                )
-            }
-            out.write(buffer, 0, read)
-        }
-        return out.toString(Charsets.UTF_8.name())
     }
 
     private fun parseObject(body: String, bytesOut: Long): JsonObject =

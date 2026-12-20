@@ -3,6 +3,7 @@
 
 package com.kiku.app.controller
 
+import com.kiku.app.controller.TextRuntimes.NotesPlan
 import com.kiku.core.DerivedTitle
 import com.kiku.core.SessionMeta
 import com.kiku.core.TitleSource
@@ -43,10 +44,21 @@ internal class NotesFlow(
 ) {
     private var job: Job? = null
     private var owner: String? = null
+    private var automatic = false
+    val autoRunning: Boolean @Synchronized get() = automatic && job?.isActive == true
+
+    private fun skipAutomatic(auto: Boolean) = auto && (job?.isActive == true || !env.snapshot.value.autoNotes)
+
+    @Synchronized fun yieldAuto() {
+        if (autoRunning) cancel()
+    }
     private val runs = AtomicInteger(0)
 
     @Synchronized
-    fun generate(sessionId: String, templateId: String, thinking: ThinkingLevel? = null): Job? {
+    fun generate(
+        sessionId: String, templateId: String, thinking: ThinkingLevel? = null, auto: Boolean = false
+    ): Job? {
+        if (skipAutomatic(auto)) return null
         if (!env.snapshot.value.aiEnabled) return null
         refusal(sessionId)?.let { message ->
             env.update { if (it.aiEnabled) it.copy(notesProgress = null, error = message) else it }
@@ -60,11 +72,23 @@ internal class NotesFlow(
             fun stopped() = !isActive || runs.get() != run || !env.store.canGenerateNotes(sessionId, env.snapshot.value)
             previous?.cancelAndJoin()
             try {
-                if (!stopped()) runNotes(run, sessionId, templateId, ::stopped)
+                if (!stopped()) {
+                    val message = if (env.modelLane.busy) "Notes queued · waiting for the current model…"
+                        else "Preparing notes…"
+                    publish(run) { it.copy(notesProgress = message, error = null) }
+                    env.withModelStage(ModelStage.NOTES) {
+                        if (!stopped()) runNotes(run, sessionId, templateId, ::stopped)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                publish(run) { it.copy(error = "Could not prepare the notes model. Try again.") }
             } finally {
                 publish(run) { it.copy(notesProgress = null) }
             }
         }
+        automatic = auto
         job = created
         owner = sessionId
         return created
@@ -106,7 +130,7 @@ internal class NotesFlow(
                 plan.rungs,
                 maxTokensPerChunk = 1_000,
                 // Allow the transport's connect + read timeouts to elapse even for reasoning providers.
-                deadlineMsPerChunk = if (plan.rungs.any { it.external }) 150_000 else 120_000
+                deadlineMsPerChunk = deadline(plan)
             ).generate(
                 transcript = transcript,
                 template = NoteTemplates.byId(templateId) ?: NoteTemplates.generic,
@@ -151,7 +175,8 @@ internal class NotesFlow(
         env.enrolmentActive.get() -> "Notes cannot run while speaker enrolment owns the microphone"
         env.snapshot.value.liveSessionId == sessionId ->
             "Notes cannot be generated while this meeting is still recording; stop it first"
-        else -> texts.textBusyReason(TextOwner.NOTES)
+        RuntimeBudget.anyCaptureActive(env) -> "Finish voice capture before generating notes"
+        else -> null
     }
 
     @Synchronized
@@ -198,6 +223,13 @@ internal class NotesFlow(
                 participants = participants
             )
         )
+    }
+
+    // Per-chunk upper bound. Native calls remain cancellable, including warm-up on the larger model.
+    private fun deadline(plan: NotesPlan): Long = when {
+        plan.rungs.any { it.external } -> 150_000L
+        plan.rungs.any { it.generator.providerId == com.kiku.ml.text.GemmaNotesGenerator.ID } -> 360_000L
+        else -> 120_000L
     }
 
     private fun notesStatus(result: NotesResult, unavailableReason: String?): String {

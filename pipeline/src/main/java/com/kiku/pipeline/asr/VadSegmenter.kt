@@ -126,7 +126,12 @@ class VadSegmenter(
         val speech = classifier.isSpeech(audio)
         val current = open
         if (speech) {
-            if (current != null) {
+            // Prefer the adjacent short pause over splitting a resumed syllable across two decoders.
+            val paused = current?.takeIf { it.silentSamples == CHUNK_SAMPLES.toLong() && qualifies(it) }
+            if (paused != null && chunkStart + length - paused.startSample > maxSegmentSamples) {
+                finishOpen(keepPreroll = true, events)
+                qualifiedContinuationStart = chunkStart
+            } else if (current != null) {
                 current.silentSamples = 0
                 preroll.clear() // Older silence is no longer contiguous with any future start.
             }
@@ -167,7 +172,8 @@ class VadSegmenter(
             val next = fromSample + offset
             if (next - segment.startSample == maxSegmentSamples.toLong()) {
                 val mayContinue = voiced && segment.lastVoicedEnd == next && qualifies(segment)
-                finishOpen(keepPreroll = false, events)
+                // A quiet block straddling the cap is still valid preroll for the next onset.
+                finishOpen(keepPreroll = !voiced, events)
                 qualifiedContinuationStart = if (mayContinue) next else null
             }
         }
@@ -183,7 +189,7 @@ class VadSegmenter(
         val take = minOf(length, maxSegmentSamples)
         val inherited = qualifiedContinuationStart == position
         qualifiedContinuationStart = null
-        val before = if (inherited) FloatArray(0) else takePreroll(position, maxSegmentSamples - take)
+        val before = takePreroll(position, maxSegmentSamples - take)
         preroll.clear()
         val start = position - before.size
         val initial = before.copyOf(before.size + take)

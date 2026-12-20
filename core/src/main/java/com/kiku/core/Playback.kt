@@ -42,7 +42,11 @@ data class PlaybackCursor(
     val hasAudio: Boolean get() = state != PlaybackState.UNAVAILABLE
 
     /** Clamped: a seek past the end lands on the end rather than throwing at a controller boundary. */
-    fun seekTo(ms: Long): PlaybackCursor = copy(positionMs = ms.coerceIn(0, durationMs))
+    fun seekTo(ms: Long): PlaybackCursor {
+        val position = ms.coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        val leftEnd = state == PlaybackState.ENDED && position < durationMs
+        return copy(positionMs = position, state = if (leftEnd) PlaybackState.PAUSED else state)
+    }
 
     fun tick(positionMs: Long): PlaybackCursor = copy(positionMs = positionMs.coerceIn(0, durationMs))
 

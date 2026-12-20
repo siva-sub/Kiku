@@ -197,6 +197,7 @@ class ChatManagementUiTest {
             2, citations = listOf(source))
         state = state.copy(current = second.copy(messages = listOf(answer)))
         show()
+        node("chat-sources-reply").performClick()
         node("chat-citation-open-source").assertIsNotEnabled()
         node("chat-citation-seek-source").assertDoesNotExist()
     }

@@ -118,7 +118,14 @@ data class CaptureRequest(
      * existing caller on the platform's all-eligible playback filter; a selected scope is frozen and verified
      * again before the playback source opens.
      */
-    val captureScope: ResolvedCaptureScope = ResolvedCaptureScope.AllEligible
+    val captureScope: ResolvedCaptureScope = ResolvedCaptureScope.AllEligible,
+    val microphoneInput: MicrophoneInput = MicrophoneInput.AUTOMATIC,
+    val communicationEffects: Boolean = false,
+    val noiseSuppression: Boolean = false,
+    /** One prepare only. Never derive this from the input route, owner identity or saved preferences. */
+    val personalMic: Boolean = false,
+    val roomRecovery: Boolean = false,
+    val deferSpeech: Boolean = false
 )
 
 sealed interface PrepareOutcome {
@@ -168,7 +175,7 @@ internal fun captureState(
     paused = phase == CapturePhase.PAUSED,
     muted = muted,
     micLevel = micLevel,
-    remoteLevel = remoteLevel,
+    remoteLevel = if (remoteStoppedReason == null) remoteLevel else 0f,
     micSilent = micSilent,
     remoteSilent = remoteSilent,
     micSilenced = micSilenced,

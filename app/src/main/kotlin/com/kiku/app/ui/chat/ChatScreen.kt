@@ -1,5 +1,6 @@
 package com.kiku.app.ui.chat
 
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,10 +18,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import com.kiku.app.controller.ChatUiState
 import com.kiku.app.controller.LibraryHits
 import com.kiku.app.controller.LibraryQuery
@@ -29,6 +32,7 @@ import com.kiku.app.ui.components.InlineNotice
 import com.kiku.app.ui.components.SwipeConversation
 import com.kiku.app.ui.session.MetadataDialog
 import com.kiku.core.chat.ChatCitation
+import com.kiku.core.chat.ChatMessageStatus
 import com.kiku.core.chat.ChatScope
 
 /**
@@ -89,14 +93,27 @@ fun ChatScreen(
         if (focusTicket != null) { focus.requestFocus(); keyboard?.show() }
     }
 
-    LaunchedEffect(current?.id, messages.size, destination) {
+    var following by remember(current?.id) { mutableStateOf(true) }
+    LaunchedEffect(listState, current?.id) {
+        listState.interactionSource.interactions.collect { event ->
+            if (event is DragInteraction.Start) following = false
+        }
+    }
+    LaunchedEffect(current?.id, listState.isScrollInProgress, listState.canScrollForward) {
+        if (!listState.isScrollInProgress && !listState.canScrollForward) following = true
+    }
+    val last = messages.lastOrNull()
+    LaunchedEffect(current?.id, last?.id, last?.status, destination, following) {
         val target = destination
-        if (target == null) {
-            if (messages.isNotEmpty()) listState.scrollToItem(messages.size)
-        } else if (target.first == current?.id) {
-            // One scope card precedes the first message.
+        if (target != null && target.first == current?.id) {
             val index = messages.indexOfFirst { it.id == target.second }
-            if (index >= 0) listState.scrollToItem(index + 1)
+            if (index >= 0) {
+                listState.scrollToItem(index)
+                following = !listState.canScrollForward
+                destination = null
+            }
+        } else if (following && last != null) {
+            listState.scrollToItem(messages.lastIndex)
         }
     }
 
@@ -124,36 +141,31 @@ fun ChatScreen(
                 onNew = ::startNewConversation
             )
             ChatHistoryArea(current?.id, onArchiveConversation, ::requestDelete, Modifier.weight(1f)) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize().testTag("chat-history"),
-                    contentPadding = PaddingValues(bottom = KikuSpacing.small)
-                ) {
-                    item { ChatScopeCard(state = state, onChange = { scopeOpen = true }) }
-                    if (current == null) {
-                        item {
-                            ChatEmptyState(
-                                modelName = state.modelName,
-                                hasSavedChats = state.conversations.isNotEmpty() ||
-                                    state.archivedConversations.isNotEmpty(),
-                                onNew = ::startNewConversation,
-                                onOpenSaved = { conversationsOpen = true },
-                                onSettings = onSettings
-                            )
+                Box(Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState, modifier = Modifier.fillMaxSize().testTag("chat-history"),
+                        contentPadding = PaddingValues(bottom = KikuSpacing.small)
+                    ) {
+                        if (messages.isEmpty()) {
+                            item {
+                                ChatWelcome(state.modelName != null, state.meetings.isNotEmpty(), question.isBlank(),
+                                    onPrompt = { updateDraft(it); focus.requestFocus(); keyboard?.show() },
+                                    onSettings, Modifier.fillParentMaxHeight())
+                            }
                         }
-                    } else if (messages.isEmpty()) {
-                        item { ChatFirstQuestionHint() }
+                        items(messages, key = { it.id }) { message ->
+                            ChatMessageRow(message, state.meetings, onRetry, onCitation, onSeek,
+                                Modifier.padding(horizontal = 20.dp, vertical = 3.dp), state.progress)
+                        }
+                        if (state.busy && last?.status != ChatMessageStatus.PENDING) {
+                            item { AnswerProgress(state.progress, Modifier.padding(horizontal = 20.dp)) }
+                        }
                     }
-                    items(messages, key = { it.id }) { message ->
-                        ChatMessageRow(
-                            message = message,
-                            meetings = state.meetings,
-                            onRetry = onRetry,
-                            onCitation = onCitation,
-                            onSeek = onSeek,
-                            modifier = Modifier.padding(horizontal = KikuSpacing.screen,
-                                vertical = KikuSpacing.hairline)
-                        )
+                    if (!following && listState.canScrollForward) {
+                        LatestAnswerButton({
+                            destination = null
+                            following = true
+                        }, Modifier.align(Alignment.BottomCenter))
                     }
                 }
             }
@@ -161,21 +173,23 @@ fun ChatScreen(
                 InlineNotice(it, true, Modifier.padding(horizontal = KikuSpacing.screen, vertical = KikuSpacing.small),
                     onDismiss = onDismissError)
             }
-            if (state.busy) ChatBusyRow(onCancel)
         }
+        ChatScopePicker(state, onChange = { keyboard?.hide(); scopeOpen = true })
         promptOptions()
         key(current?.id) {
             ChatComposer(
                 question = question,
                 onQuestionChange = ::updateDraft,
-                busy = composerLocked,
+                busy = state.busy, switching = state.switching, onCancel = onCancel,
                 focusRequester = focus,
                 onSend = {
                     val text = question.trim()
                     if (text.isNotEmpty() && !composerLocked) {
                         keyboard?.hide()
                         destination = null
+                        following = true
                         onSend(text)
+                        localDraft?.value = ""
                     }
                 }
             )

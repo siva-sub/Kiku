@@ -20,11 +20,8 @@ internal class LocalTextOpeners(private val env: AppEnvironment) {
             is RuntimeAdmission.Granted -> admission.reservation
             is RuntimeAdmission.Refused -> error(admission.reason)
         }
-        val lease = env.models.lease(pack.id)
-        if (lease == null) {
-            reservation.close()
-            error("${pack.displayName} is not installed")
-        }
+        val lease = reservation.verifiedLease { env.models.lease(pack.id) }
+            ?: error("${pack.displayName} is not installed")
         val generator = try {
             LlamaTextGenerator.open(lease)
         } catch (cancelled: CancellationException) {
@@ -63,10 +60,10 @@ internal class LocalTextOpeners(private val env: AppEnvironment) {
             is RuntimeAdmission.Granted -> admission.reservation
             is RuntimeAdmission.Refused -> return TextRuntimes.EmbeddingPlan(null, admission.reason)
         }
-        val lease = env.models.lease(pack.id)
+        val lease = reservation.verifiedLease { env.models.lease(pack.id) }
             ?: return TextRuntimes.EmbeddingPlan(
                 null, "${pack.displayName} is not installed; retrieval is BM25-only"
-            ).also { reservation.close() }
+            )
         return try {
             val inner = LlamaTextEmbedder.open(lease)
             TextRuntimes.EmbeddingPlan(
