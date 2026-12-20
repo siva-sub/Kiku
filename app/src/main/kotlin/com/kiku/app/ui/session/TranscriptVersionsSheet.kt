@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.kiku.app.audio.AudioVersion
 import com.kiku.app.controller.MeetingLanguage
 import com.kiku.app.ui.KikuTheme
 import com.kiku.app.ui.components.QuietDivider
@@ -38,7 +39,7 @@ internal fun TranscriptVersionsSheet(
     versions: List<TranscriptVersion>,
     rerun: TranscriptRerun,
     onRestore: (String) -> Unit,
-    onRun: (MeetingLanguage?) -> Unit,
+    onRun: (MeetingLanguage?, AudioVersion) -> Unit,
     onDismiss: () -> Unit,
     restoreEnabled: Boolean = true
 ) {
@@ -63,6 +64,12 @@ internal fun TranscriptVersionsSheet(
             Text(rerun.unavailableReason, color = colors.inkMuted, modifier = Modifier.padding(top = 8.dp))
         }
         if (!restoreEnabled) Text("Finish the current task before restoring.", color = colors.inkMuted)
+        if (versions.firstOrNull()?.current == false) {
+            QuietSecondaryButton(
+                "Restore original transcript", onClick = { restoreIndex = 0 }, enabled = restoreEnabled,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+            )
+        }
         val count = if (versions.size == 1) "1 saved version" else "${versions.size} saved versions"
         Text(count, style = MaterialTheme.typography.titleMedium, color = colors.ink,
             modifier = Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() })
@@ -81,10 +88,10 @@ internal fun TranscriptVersionsSheet(
         }, onDismiss = { restoreIndex = null })
     }
     if (runOpen) {
-        RerunTranscriptDialog(rerun, onConfirm = { language ->
+        RerunTranscriptDialog(rerun, onConfirm = { language, audio ->
             runOpen = false
             onDismiss()
-            onRun(language)
+            onRun(language, audio)
         }, onDismiss = { runOpen = false })
     }
 }
@@ -146,9 +153,10 @@ private fun RestoreTranscriptDialog(
 
 @Composable
 private fun RerunTranscriptDialog(
-    rerun: TranscriptRerun, onConfirm: (MeetingLanguage?) -> Unit, onDismiss: () -> Unit
+    rerun: TranscriptRerun, onConfirm: (MeetingLanguage?, AudioVersion) -> Unit, onDismiss: () -> Unit
 ) {
     var language by remember { mutableStateOf<MeetingLanguage?>(null) }
+    var audio by remember(rerun) { mutableStateOf(rerun.selectedAudio) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New transcript from audio?") },
@@ -157,19 +165,27 @@ private fun RerunTranscriptDialog(
                 Text(rerun.label, color = KikuTheme.colors.ink, style = MaterialTheme.typography.titleSmall)
                 if (rerun.onDevice) {
                     Text("Audio stays on this device.")
+                    if (rerun.audioChoices.size > 1) {
+                        Column(Modifier.selectableGroup()) {
+                            Text("Audio for this run", style = MaterialTheme.typography.titleSmall)
+                            rerun.audioChoices.forEach { source ->
+                                QuietRadioOption(source.label, audio == source, { audio = source })
+                            }
+                        }
+                    } else Text("Source: Original audio")
                 } else {
-                    Text("Kiku asks for separate approval before sending the full recording, including speech " +
+                    Text("Kiku asks for separate approval before sending the original recording, including speech " +
                         "removed from the transcript. No voiceprints are sent. Charges may apply.")
                 }
                 Text("The new version starts from audio without your text corrections. $PRESERVATION")
                 Text("Kiku reuses speaker labels when the timing clearly matches. Review the labels afterward.")
-                if (rerun.onDevice) RerunLanguage(language) { language = it }
+                if (rerun.canChooseLanguage) RerunLanguage(language) { language = it }
             }
         },
         confirmButton = {
             QuietPrimaryButton(
                 if (rerun.onDevice) "Create version" else "Review sharing",
-                onClick = { onConfirm(language.takeIf { rerun.onDevice }) }
+                onClick = { onConfirm(language.takeIf { rerun.canChooseLanguage }, audio) }
             )
         },
         dismissButton = { QuietSecondaryButton("Cancel", onDismiss) },

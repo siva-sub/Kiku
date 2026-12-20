@@ -129,15 +129,16 @@ class GroundedChatEngine(
         }
 
     @Suppress("TooGenericExceptionCaught", "SwallowedException", "ReturnCount")
-    suspend fun answer(turn: ChatTurn): ChatTurnResult {
+    suspend fun answer(turn: ChatTurn, deadlineMs: Long = budget.deadlineMs): ChatTurnResult {
         if (turn.assistantMessage.status != ChatMessageStatus.PENDING) return ChatTurnResult.Finished(turn)
         when (val check = validatePrepared(turn)) {
             is ChatPreparedCheck.Rejected -> return fail(turn, check.failure)
             ChatPreparedCheck.Ready -> Unit
         }
         val generated = try {
-            withTimeoutOrNull(budget.deadlineMs) {
-                generator.generate(budget.generationRequest(turn.request.systemPrompt, turn.request.prompt))
+            withTimeoutOrNull(deadlineMs) {
+                val input = budget.generationRequest(turn.request.systemPrompt, turn.request.prompt)
+                generator.generate(input.copy(deadlineMs = deadlineMs))
             }
         } catch (cancelled: CancellationException) {
             persist(turn, cancelled(turn))

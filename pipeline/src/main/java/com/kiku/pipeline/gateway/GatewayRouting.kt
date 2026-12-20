@@ -25,6 +25,26 @@ internal data class Routing(
 internal class EgressJournal(private val maxRecords: Int = 512) {
     private val records = ArrayDeque<EgressRecord>()
 
+    /** Keep the frozen destination and attempted bytes even for failures or cancellation. */
+    @Suppress("TooGenericExceptionCaught")
+    inline fun <T> measured(
+        routing: Routing, sessionId: String, clock: () -> Long, approxBytesOut: Long = 0L,
+        call: () -> ClientResult<T>
+    ): T {
+        val started = clock()
+        var bytes = approxBytesOut
+        return try {
+            val result = call()
+            bytes = result.bytesOut
+            result.value
+        } catch (error: RuntimeException) {
+            bytes = (error as? ClientFailure)?.bytesOut ?: approxBytesOut
+            throw error
+        } finally {
+            record(routing, routing.descriptor.role, bytes, started, clock(), sessionId)
+        }
+    }
+
     fun record(
         routing: Routing,
         role: Role,

@@ -21,22 +21,38 @@ class RoutedVoices(private val modelId: String) {
         var offerEligible = true
         val simultaneous = mutableSetOf<Track>()
         var confirmed: SpeakerId? = null
+
+        // A close acoustic neighbour must not steal another enrolled voice’s pending or proven votes.
+        fun compatible(person: SpeakerId?): Boolean {
+            val reserved = confirmed ?: votes?.speaker?.person
+            return person == null || reserved == null || reserved == person
+        }
     }
 
     private inner class Votes(val speaker: KnownSpeaker, val owner: Boolean) {
-        var speechMs = 0L
-        var count = 0
+        private var speechMs = 0L
+        private var confirmed = false
         // At most three pending IDs: each vote adds >=1.5 s, and four reach the 6 s naming gate.
-        val pending = linkedMapOf<String, SpeakerLabel>()
+        private val pending = linkedMapOf<String, SpeakerLabel>()
+        // Freeze the proof at confirmation (at most four votes). A later turn must still agree with
+        // every vote and each of those votes must still win in the current gallery.
         private val references = mutableListOf<SpeakerCluster>()
+
+        fun contains(id: String) = references.any { it.label == id }
+
+        fun retained(stream: Stream, known: List<KnownSpeaker>): Boolean = confirmed && known.any {
+            samePrint(it, stream == Stream.ME && it.profile.isOwner)
+        }
+
+        private fun samePrint(current: KnownSpeaker, isOwner: Boolean) = owner == isOwner &&
+            speaker.print == current.print && speaker.print.updatedAtMs == current.print.updatedAtMs
 
         fun agrees(
             id: String?, current: KnownSpeaker, isOwner: Boolean, embedding: FloatArray, known: List<KnownSpeaker>
         ): Boolean {
-            if (owner != isOwner || speaker.print != current.print) return false
-            if (speaker.print.updatedAtMs != current.print.updatedAtMs || (id != null && id in pending)) return false
+            if (!samePrint(current, isOwner) || (id != null && id in pending)) return false
             // Two votes close to a common anchor can disagree. A newly enrolled competitor can also
-            // invalidate an earlier vote, so check every pending vote against the current gallery.
+            // invalidate an earlier vote, even after the first confirmation.
             return references.all { prior ->
                 val hit = SpeakerMatching.match(prior, known, limits) as? Identification.Matched
                 hit?.person == current.person && SpeakerMatching.cosine(prior.embedding, embedding) >= limits.floor &&
@@ -45,22 +61,23 @@ class RoutedVoices(private val modelId: String) {
         }
 
         fun add(id: String?, track: Track, cluster: SpeakerCluster, hit: KnownSpeaker): Decision {
+            if (confirmed) return Decision(name(hit))
             speechMs += cluster.speechMs
-            count++
-            val label = when (SpeakerEvidence.confidence(speechMs, count)) {
+            references += cluster.copy(embedding = cluster.embedding.copyOf())
+            val label = when (SpeakerEvidence.confidence(speechMs, references.size)) {
                 SpeakerEvidence.Confidence.NAMING -> {
                     track.confirmed = hit.person
-                    references.clear()
-                    val confirmed = if (owner) SpeakerLabel.You else SpeakerLabel.Named(hit.person, hit.name)
-                    return Decision(confirmed, pending.toMap()).also { pending.clear() }
+                    confirmed = true
+                    return Decision(name(hit), pending.toMap()).also { pending.clear() }
                 }
                 SpeakerEvidence.Confidence.ASKING -> SpeakerLabel.Maybe(hit.person, hit.name)
                 SpeakerEvidence.Confidence.INSUFFICIENT -> track.label
             }
-            references += cluster.copy(embedding = cluster.embedding.copyOf())
             if (id != null) pending[id] = label
             return Decision(label)
         }
+
+        private fun name(hit: KnownSpeaker) = if (owner) SpeakerLabel.You else SpeakerLabel.Named(hit.person, hit.name)
     }
 
     private val history = mutableMapOf<Stream, MutableList<Track>>()
@@ -69,7 +86,7 @@ class RoutedVoices(private val modelId: String) {
     // Score one vote at a time, never relax the separate multi-turn SpeakerEvidence gate above.
     private val limits = SpeakerMatching.Thresholds(minSegments = 1)
 
-    /** A short turn can still have a distinct label without treating its voice as matchable. */
+    /** Allocate a distinct label for a separated source whose output forbids voice matching. */
     fun anonymous(stream: Stream): SpeakerLabel {
         val n = (allocated[stream] ?: 0) + 1
         allocated[stream] = n
@@ -85,31 +102,32 @@ class RoutedVoices(private val modelId: String) {
     fun anonymousExcerpt(
         stream: Stream, embedding: FloatArray, speechMs: Long, startMs: Long, endMs: Long
     ): Decision {
-        val track = isolatedTrack(stream, embedding, speechMs, startMs, endMs)
+        if (!usable(embedding, speechMs, endMs - startMs)) return Decision(SpeakerLabel.Unknown)
+        val track = track(stream, embedding, startMs, endMs, person = null)
         return Decision(track?.label ?: SpeakerLabel.Unknown)
     }
 
-    private fun isolatedTrack(
-        stream: Stream, embedding: FloatArray, speechMs: Long, startMs: Long, endMs: Long
-    ): Track? {
-        if (speechMs !in limits.minSpeechMs..(endMs - startMs)) return null
-        if (embedding.none { it != 0f } || embedding.any { !it.isFinite() }) return null
-        return track(stream, embedding, startMs, endMs)
-    }
+    private fun usable(embedding: FloatArray, speechMs: Long, durationMs: Long) =
+        speechMs in limits.minSpeechMs..durationMs && embedding.any { it != 0f } && embedding.all { it.isFinite() }
 
     /** Only an isolated voiced source may be routed. A short or invalid source cannot vote or enrol. */
     fun route(
         id: String?, stream: Stream, embedding: FloatArray, speechMs: Long, startMs: Long, endMs: Long,
         gallery: List<KnownSpeaker>
     ): Decision {
-        val track = isolatedTrack(stream, embedding, speechMs, startMs, endMs) ?: return Decision(SpeakerLabel.Unknown)
-        val cluster = SpeakerCluster(track.label.storageKey, embedding, speechMs, 1)
+        if (!usable(embedding, speechMs, endMs - startMs)) return Decision(SpeakerLabel.Unknown)
+        // Score each turn before assigning a track. Its own ID lets late echo decisions revoke this evidence.
+        val cluster = SpeakerCluster(id.orEmpty(), embedding, speechMs, 1)
         val known = gallery.filter {
             it.print.modelId == modelId && it.profile.canBeIdentifiedByVoice && it.print.speakerId == it.person
         }
-        val speaker = candidate(track, cluster, stream, startMs, known)
-        if (speaker == null) {
-            track.votes = null
+        val hit = SpeakerMatching.match(cluster, known, limits)
+        val speaker = candidate(hit, embedding, stream, startMs, known)
+        val track = track(stream, embedding, startMs, endMs, speaker?.person) ?: return Decision(SpeakerLabel.Unknown)
+        if (hit !is Identification.Unknown) track.offerEligible = false
+        if (speaker == null || track.simultaneous.any { it.confirmed == speaker.person }) {
+            // An uncertain turn breaks a pending run, but cannot erase an independently proven one.
+            track.votes = track.votes?.takeIf { it.retained(stream, known) }
             return Decision(track.label, offerEligible = track.offerEligible)
         }
         // Reserve even an anonymous first vote so another lane cannot later backfill an overlap.
@@ -121,33 +139,30 @@ class RoutedVoices(private val modelId: String) {
     }
 
     private fun candidate(
-        track: Track, cluster: SpeakerCluster, stream: Stream, startMs: Long, known: List<KnownSpeaker>
+        hit: Identification, embedding: FloatArray, stream: Stream, startMs: Long, known: List<KnownSpeaker>
     ): KnownSpeaker? {
-        val hit = SpeakerMatching.match(cluster, known, limits)
-        if (hit !is Identification.Unknown) track.offerEligible = false
         if (hit !is Identification.Matched || (claimedUntil[hit.person] ?: 0) > startMs) return null
-        if (track.confirmed != null && track.confirmed != hit.person) return null
-        if (track.simultaneous.any { it.confirmed == hit.person }) return null
         val speaker = known.first { it.person == hit.person }
         val owner = stream == Stream.ME && speaker.profile.isOwner
-        if (owner && LiveOwnerMatching.match(cluster.embedding, known) !is OwnerMatch.Owner) return null
+        if (owner && LiveOwnerMatching.match(embedding, known) !is OwnerMatch.Owner) return null
         return speaker
     }
 
-    /** A delayed playback reference can invalidate a pending microphone vote as echo. */
+    /** A delayed playback reference invalidates future reliance on a microphone vote, even after naming. */
     fun discard(id: String) {
         for (track in history[Stream.ME].orEmpty()) {
-            if (track.votes?.pending?.containsKey(id) == true) track.votes = null
+            if (track.votes?.contains(id) == true) track.votes = null
         }
     }
 
-    private fun track(stream: Stream, embedding: FloatArray, startMs: Long, endMs: Long): Track? {
+    private fun track(stream: Stream, embedding: FloatArray, startMs: Long, endMs: Long, person: SpeakerId?): Track? {
         val tracks = history.getOrPut(stream) { mutableListOf() }
         val ranked = tracks.map { it to SpeakerMatching.cosine(it.anchor, embedding) }.sortedByDescending { it.second }
+        val match = ranked.firstOrNull()?.takeIf { it.second >= limits.floor }
         val next = ranked.getOrNull(1)?.second ?: 0.0
-        val best = ranked.firstOrNull()?.takeIf { (track, score) ->
-            track.endMs <= startMs && score >= limits.floor && score - next >= limits.minMargin
-        }?.first
+        // Repeated near-ties are not evidence of new people. Adding each as a new anchor poisons future votes.
+        if (match != null && match.second - next < limits.minMargin) return null
+        val best = match?.first?.takeIf { it.endMs <= startMs && it.compatible(person) }
         if (best == null && tracks.size >= MAX_TRACKS) return null
         val selected = best ?: Track(anonymous(stream), embedding.copyOf(), endMs)
         // Separation lanes that ever spoke simultaneously are distinct even on later solo turns.

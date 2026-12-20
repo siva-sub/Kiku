@@ -161,7 +161,9 @@ internal class CleanupStage(
             val pack = env.selectedPack(SlotName.DICTATION) ?: return null
             val installed = env.models.rows.value.firstOrNull { it.pack.id == pack.id }?.installed == true
             if (!installed) return null
-            val reservation = when (val admission = RuntimeBudget.admit(env, ModelOwner.DICTATION, listOf(pack))) {
+            // The session is still visible, but all live and final speech reservations have been returned.
+            val admission = RuntimeBudget.admit(env, ModelOwner.DICTATION, listOf(pack), includeLive = false)
+            val reservation = when (admission) {
                 is RuntimeAdmission.Granted -> admission.reservation
                 is RuntimeAdmission.Refused -> return null
             }

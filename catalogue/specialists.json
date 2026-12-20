@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "evidence": "docs/reversible-cleanup.md",
+  "slice_bytes": 536870912,
+  "components": [
+    {
+      "id": "spokenly",
+      "repository": "spokenly/cleanup-1-gguf",
+      "revision": "79936c95e5c0ea9162ae7a435e64cb3127020e36",
+      "filename": "cleanup-1-q8_0.gguf",
+      "size": 639442784,
+      "sha256": "66509e0fe1578d2ac4b0773c79a6c83e8d6f218618dfe11e4532beacd999b6e8",
+      "license": "Apache-2.0",
+      "source": "https://huggingface.co/spokenly/cleanup-1-gguf/tree/79936c95e5c0ea9162ae7a435e64cb3127020e36"
+    },
+    {
+      "id": "horizon",
+      "repository": "Horizon-Labs/multilingual-punctuation-truecase-small",
+      "revision": "7659418dcd2c0e44ecc6da3ea92e8443e3cf0f85",
+      "filename": "onnx/model_quantized.onnx",
+      "size": 268432863,
+      "sha256": "a732af171c17413f709d2a37550353cb92d0f07412fc5b7ed0cf7e34efa1ec57",
+      "license": "Apache-2.0",
+      "source": "https://huggingface.co/Horizon-Labs/multilingual-punctuation-truecase-small/tree/7659418dcd2c0e44ecc6da3ea92e8443e3cf0f85"
+    },
+    {
+      "id": "tokenizer",
+      "repository": "Horizon-Labs/multilingual-punctuation-truecase-small",
+      "revision": "7659418dcd2c0e44ecc6da3ea92e8443e3cf0f85",
+      "filename": "tokenizer.json",
+      "size": 34363286,
+      "sha256": "f34b44a6dc8a0eef651bfa10e8325057530152606a69d9c3b6ae02efb1558f0a",
+      "license": "Apache-2.0",
+      "source": "https://huggingface.co/Horizon-Labs/multilingual-punctuation-truecase-small/tree/7659418dcd2c0e44ecc6da3ea92e8443e3cf0f85"
+    },
+    {
+      "id": "qwen35",
+      "repository": "unsloth/Qwen3.5-2B-GGUF",
+      "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+      "filename": "Qwen3.5-2B-Q4_K_M.gguf",
+      "size": 1280835840,
+      "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+      "license": "Apache-2.0",
+      "source": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/tree/f6d5376be1edb4d416d56da11e5397a961aca8ae"
+    },
+    {
+      "id": "lectio",
+      "repository": "GoodnessOni/lectio-lecture-notes-qwen3.5-2b",
+      "revision": "fcfd3e1346d2b0f0e464f73b9bc981a7302af854",
+      "filename": "Lectio-f32.gguf",
+      "size": 43660288,
+      "sha256": "04fe02bf1885b405e403a3e81df2deac786d894c394939ccee679f57c0e7da7e",
+      "license": "Apache-2.0",
+      "source": "https://huggingface.co/GoodnessOni/lectio-lecture-notes-qwen3.5-2b/tree/fcfd3e1346d2b0f0e464f73b9bc981a7302af854",
+      "conversion": {
+        "source": "adapter_model.safetensors",
+        "sha256": "05067689f78b8f20e204822b8ddc53b064de6ae9dd66b788727815bfae930c2b",
+        "format": "local F32 GGUF LoRA, keep separate from Qwen weights"
+      }
+    },
+    {
+      "id": "attune",
+      "repository": "cfl4g/attune-gemma4-e4b-gguf",
+      "revision": "213ae4e9a240cd41fd9d9138fa51b94b4e450ff5",
+      "destination": "fourb-meetings",
+      "sha256": "d06f71d473860d681ae237ddf94fc0ea1985a4e67443746e81019dcd97f9ff5e",
+      "filename": "attune-gemma4-e4b-v2-Q4_0.gguf",
+      "size": 5163127712,
+      "license": "Gemma Terms of Use (publisher declaration)",
+      "source": "https://huggingface.co/cfl4g/attune-gemma4-e4b-gguf/tree/213ae4e9a240cd41fd9d9138fa51b94b4e450ff5"
+    }
+  ],
+  "environment": {
+    "repository": "Ceva-IP/DPDFNet",
+    "revision": "dd6818d00f50c836fed43a6243ebe49116de5964",
+    "filename": "onnx/dpdfnet2.onnx",
+    "sha256": "4f0ee28935b4a32abecc717d745416976565834d839601acf43031094b4dc94c",
+    "size": 10178747,
+    "license": "Apache-2.0"
+  },
+  "audio": [
+    {
+      "repository": "Kara251/RVC-Fabric-NearField",
+      "revision": "b13cd56202ca4396621151f285ada78c225e9e63",
+      "filename": "nearfield_v5.onnx",
+      "source": "https://www.modelscope.cn/models/Kara251/RVC-Fabric-NearField/resolve/b13cd56202ca4396621151f285ada78c225e9e63/nearfield_v5.onnx",
+      "sha256": "e07c819ce2c02b773daadb845f4fcff3efb94a9d31d68dd69237946a7c101661",
+      "size": 5693672,
+      "license": "MIT"
+    },
+    {
+      "repository": "iic/ClearerVoice-Studio",
+      "revision": "ace83fa252685f9fbd2610ef8422462aea0b83de",
+      "filename": "frcrn_se_16k.onnx",
+      "source": "https://www.modelscope.cn/models/iic/ClearerVoice-Studio/resolve/ace83fa252685f9fbd2610ef8422462aea0b83de/FRCRN_SE_16K/last_best_checkpoint.pt",
+      "sha256": "2b5e2958e472b2ddd17a0f70d02cca67e0347660e1ed567fc16234e26f618973",
+      "size": 54886798,
+      "license": "Apache-2.0 (project card)",
+      "conversion": {
+        "source_sha256": "b22256adbb91b68cf5a3db8f6657a4fb17066eecd5f069803e59c186c1cf3ebb",
+        "source_size": 161053751,
+        "format": "FP32 ONNX, 32,000 samples, normalized and gain restored",
+        "upstream": "6b3774dc79c46ae8bed2a4fa5f706f0ac8c75c61"
+      }
+    },
+    {
+      "repository": "iic/speech_flatsepreformer_separation_temporal_8k_base_libri2mix100",
+      "revision": "ef73e8cc8bb519d7fa26a50324c8665494c03de0",
+      "filename": "flatsepreformer.onnx",
+      "source": "https://www.modelscope.cn/models/iic/speech_flatsepreformer_separation_temporal_8k_base_libri2mix100/resolve/ef73e8cc8bb519d7fa26a50324c8665494c03de0/onnx_model.onnx",
+      "sha256": "56acd7813ac1c4bb9b3cfb3ebddb7c2755a0fc10a9afb2d302441b4087b992ff",
+      "size": 57949408,
+      "license": "CC BY-NC 4.0 · noncommercial academic research only; no biometrics or surveillance"
+    }
+  ]
+}

@@ -3,20 +3,30 @@
 Kiku’s [AGPL-3.0 licence](adr/0015-kiku-is-agpl-open-source.md) covers its source code. The public
 repository lists model files and their checksums. It does not include the weights or grant rights to them.
 
-**Keep both bundled APKs private and for noncommercial evaluation only.** Obtain each model under
-its own terms. Do not publish either APK or mirror the weights. Turning a feature off leaves its files
-in the APK. Before any public release, resolve the conditions below or remove the affected files,
-and include all required licence texts, copyright notices, credits and descriptions of changes.
+## Included in the GitHub APK
 
-[The packager](../scripts/package_offline.py) selects a subset of the [catalogue](../catalogue/models.json)
-and adds the locally prepared files below. Kiku Speech (`speech`) contains 32 distinct model assets.
-Kiku Offline (`full`) contains 34: the same files plus two text models. These counts include labels,
-configuration, tokens and the classification head. Identical Scicom files count once.
+One app, **Kiku**, includes seven local model packs. The speech models share decoder, joiner and token files. Enrolment and diarization share WeSpeaker. Ten distinct files total **839,190,378 bytes** before the app and native libraries.
 
-The model catalogue distinguishes continuous meeting recognition (`LIVE_ASR` and `FINAL_ASR`) from
-the `DICTATION` slot for post-recognition cleanup. It is not an extra required download.
+| Use | Author and export | Licence |
+| --- | --- | --- |
+| Live captions and final pass | [Scicom International, Tiny Malaysian STT Transducer](https://huggingface.co/Scicom-intl/Tiny-Malaysian-STT-Transducer/tree/2468e86fe1110cf9ce546ec97a5923b30db9183e), streaming 640 ms and offline v6, INT8 | Apache-2.0 |
+| Speech boundaries | [Silero Team](https://github.com/snakers4/silero-vad), [soniqo’s ONNX v5](https://huggingface.co/soniqo/Silero-VAD-v5-ONNX) | MIT |
+| Speaker timing | [pyannote segmentation 3.0, CNRS](https://huggingface.co/pyannote/segmentation-3.0), [soniqo LiteRT](https://huggingface.co/soniqo/Pyannote-Segmentation-LiteRT) | MIT |
+| Voice matching and diarization | [WeSpeaker ResNet34-LM](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM), Hongji Wang et al., pyannote wrapper by Hervé Bredin, [FP32 LiteRT conversion by soniqo](https://huggingface.co/soniqo/WeSpeaker-ResNet34-LM-LiteRT) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Local notes and questions | [Qwen Team, Alibaba Cloud](https://huggingface.co/Qwen/Qwen3.5-0.8B), [Unsloth Q4_K_M](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/tree/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0) | Apache-2.0 |
+| Document search | [Google DeepMind](https://huggingface.co/google/embeddinggemma-2), [prithivMLmods Q4_K_M](https://huggingface.co/prithivMLmods/EmbeddingGemma-2-GGUF/tree/ca17235333e975cb5044987c18316b83258b57e4) | Apache-2.0 |
 
-## Speech recognition and language detection · both editions
+Kiku uses those exports unchanged. The APK embeds [credits and MIT notices](../scripts/licenses/Kiku-models.txt), [Apache-2.0](../scripts/licenses/Apache-2.0.txt) and a machine-readable source manifest. Run `python3 -B scripts/package_public.py --sources` for exact repositories, revisions, paths, lengths and digests. See [build verification](BUILD.md) and [local search measurements](adr/0038-full-embedding.md).
+
+[Siva’s speech teacher](https://huggingface.co/sivasub987/kiku-asr-teacher-175m) is a research checkpoint and is not part of the installer. Online providers are optional services, not bundled weights.
+
+## Research catalogue, not the public APK
+
+The `DICTATION` slot holds an optional post-recognition cleanup model. The public installer does not require one.
+
+The following inventory records models used in development. Some are restricted and **must not** be copied into a public build. The [research packager](../scripts/package_offline.py) is for private, noncommercial evaluation only. A feature switch does not remove bytes from an APK.
+
+### Speech recognition and language detection
 
 | Model and source | What Kiku uses | Terms |
 | --- | --- | --- |
@@ -27,7 +37,7 @@ the `DICTATION` slot for post-recognition cleanup. It is not an extra required d
 | [SpeechBrain VoxLingua107 ECAPA](https://huggingface.co/speechbrain/lang-id-voxlingua107-ecapa) | Live language detection. [doanhlt’s INT8 ONNX export](https://huggingface.co/doanhlt/cabin-lid-ecapa-voxlingua107-onnx/tree/44f3fb4facf01d97d1c3342807eaf15150b271d2) and labels. | Apache-2.0 |
 | [NVIDIA NeMo AmberNet](https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/langid_ambernet) | Second language check for uncertain speech. Kiku repacks [surogate’s ONNX export](https://huggingface.co/surogate/ambernet-langid/tree/3b7b3fbfcc51753745f1d9abd107c9530c391d5b) with 8-bit weights (W8). The APK keeps the 107 labels but omits the catalogue’s FP32 graph. | [NVIDIA NGC Terms of Use](https://ngc.nvidia.com/legal/terms). Redistribution of the converted weights is unresolved. |
 
-## Voices and overlapping speech · both editions
+### Voices and overlapping speech
 
 | Model and source | What Kiku uses | Terms |
 | --- | --- | --- |
@@ -38,7 +48,7 @@ the `DICTATION` slot for post-recognition cleanup. It is not an extra required d
 | [Joris Cosentino’s Conv-TasNet Libri2Mix clean 16 kHz](https://huggingface.co/JorisCos/ConvTasNet_Libri2Mix_sepclean_16k/blob/e1ef95ab7a037950f3a606b9a56760cf94701d3d/README.md) | Short two-voice overlaps. Kiku converted [welcomyou’s ONNX graph](https://huggingface.co/welcomyou/convtasnet-libri2mix-16k-onnx/blob/da50e0fa7789356790994bc898290134fef5d42d/README.md) to W8. | The original notice says [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/); its metadata and the export say [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Confirm the applicable version, credit the authors, identify changes and honour ShareAlike for the adaptation. |
 | [SpeechBrain SepFormer WSJ0-2Mix](https://huggingface.co/speechbrain/sepformer-wsj02mix) | Fallback two-voice separation with [dellusional’s INT8 ONNX graph](https://huggingface.co/dellusional/sepformer-wsj02mix-int8-onnx/tree/183c54cd3d3b791a8acb7fc1defb83106865f26b). | Apache-2.0. The exporter did not retain the conversion script. |
 
-## Playback checks · both editions
+### Playback checks
 
 - [Google MediaPipe YAMNet v1](https://developers.google.com/edge/mediapipe/solutions/audio/audio_classifier) classifies sound events on a selected passage. Kiku uses the unmodified [AudioSet TFLite model](https://huggingface.co/litert-community/MediaPipe-AudioClassifier-YAMNet/blob/main/README.md) (Apache-2.0).
 - [emotion2vec+ Base](https://huggingface.co/emotion2vec/emotion2vec_plus_base/blob/b318240bfe67db81a8c572ecb37ce9c3759b81c9/README.md) by Ziyang Ma et al. estimates vocal expression, not a speaker’s mental state. Kiku applied dynamic INT8 quantization to the projection weights in [pankotaro’s ONNX export](https://huggingface.co/pankotaro/emotion2vec-plus-base-onnx/blob/334d4376993c381f059cc36d2c6ed05cbfec5ca1/README.md) and kept the supplied nine-class JSON head.
@@ -47,14 +57,14 @@ The [FunASR Model License 1.1](https://github.com/modelscope/FunASR/blob/main/MO
 It allows sharing subject to its terms, including crediting sources and authors and retaining model names.
 Review §3 (“for reference and learning purposes only”) and each export’s terms before public distribution.
 
-## Local text models · Kiku Offline only
+### Local text models in the research catalogue
 
 - [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) by the Qwen Team, Alibaba Cloud. [Unsloth’s Q4_K_M GGUF](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/tree/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0) generates notes and chat replies. Apache-2.0.
-- [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) by Google DeepMind. [ggml-org’s Q8_0 GGUF](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/tree/58faf90940886df2d62be555c8765d00dac362c5) embeds text for semantic search. Apache-2.0. Kiku Speech uses keyword search.
+- [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2) by Google DeepMind. [ggml-org’s Q8_0 GGUF](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/tree/58faf90940886df2d62be555c8765d00dac362c5) embeds text for semantic search. Apache-2.0. The downloadable catalogue uses this larger export.
 
 ## Runtimes
 
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) runs speech recognition and speaker embeddings.
 [Microsoft ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) runs specialist graphs, and [Google LiteRT](https://github.com/google-ai-edge/LiteRT)
-(Apache-2.0) runs YAMNet. Kiku Offline uses [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) for both GGUF files.
+(Apache-2.0) runs YAMNet. Kiku uses [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) for both GGUF files.
 [Google ML Kit summarization](https://developers.google.com/ml-kit/genai/summarization/android) depends on device support; its system model is not bundled.

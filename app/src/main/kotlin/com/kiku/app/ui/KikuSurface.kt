@@ -76,6 +76,7 @@ internal fun KikuSurface(
                     snapshot = snapshot,
                     onPauseResume = controller::pauseResume,
                     onToggleMute = controller::toggleMute,
+                    onDiscard = controller::discardRecording,
                     onStop = if (snapshot.importingAudio) onRequestLeave else controller::stop
                 )
             }
@@ -102,6 +103,7 @@ internal fun KikuSurface(
                     snapshot = snapshot,
                     onPauseResume = controller::pauseResume,
                     onToggleMute = controller::toggleMute,
+                    onDiscard = controller::discardRecording,
                     onStop = if (snapshot.importingAudio) onRequestLeave else controller::stop
                 )
             }

@@ -30,6 +30,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class ProviderActions(private val env: AppEnvironment) {
+    val web = MeetingSearch(env, ::persistAudit)
     private val consentMutex = Mutex()
     private val prompts = EgressConsentPrompts()
     private val legacyMigrated = AtomicBoolean(false)
@@ -61,6 +62,7 @@ internal class ProviderActions(private val env: AppEnvironment) {
             }
         }
         env.refreshProviderPreferences(currentRoutes.values.map { it.setting() })
+        web.refresh()
     }
 
     /** Old saved layout is imported once, with cleartext local profiles left explicitly not opted in. */

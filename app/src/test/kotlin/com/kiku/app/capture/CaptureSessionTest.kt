@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
 /**
@@ -40,12 +41,15 @@ class CaptureSessionTest {
         private val pending = ArrayDeque(chunks)
         @Volatile private var stopped = true
         @Volatile var failReads = false
+        var onOpen: () -> Unit = {}
+        var closed = false
         var opened = false
         var startCount = 0
 
         override fun open() {
             if (failOpen != null) throw CaptureSourceException(failOpen, "no source")
             opened = true
+            onOpen()
         }
 
         override fun start() {
@@ -70,7 +74,10 @@ class CaptureSessionTest {
             return next.size
         }
 
-        override fun close() { stopped = true }
+        override fun close() {
+            stopped = true
+            closed = true
+        }
 
         fun platformStops(reason: String) { onPlatformStop?.invoke(reason) }
     }
@@ -265,19 +272,76 @@ class CaptureSessionTest {
     }
 
     @Test
+    fun `a mic failure while playback opens cannot start a session without the mic`() {
+        val opening = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val remote = FakeSource(Stream.THEM, ManualClock(), listOf(toneChunk()))
+        remote.onOpen = {
+            opening.countDown()
+            check(release.await(5, TimeUnit.SECONDS)) { "playback open was not released" }
+        }
+        val f = fixture(tier = CaptureTier.PLAYBACK, remote = remote)
+        val session = sessions.last()
+        assertNull(session.open())
+        awaitSink(f, Stream.ME)
+        val commit = FutureTask { session.commit() }
+        Thread(commit, "capture-commit-test").start()
+        try {
+            assertTrue("playback did not open", opening.await(2, TimeUnit.SECONDS))
+            session.onMicFailure(IllegalStateException("microphone disconnected"))
+        } finally {
+            release.countDown()
+        }
+        val error = commit.get(5, TimeUnit.SECONDS)
+        assertEquals(CaptureErrorCode.MIC_READ_FAILED, error?.code)
+        assertEquals(Stream.ME, error?.stream)
+        assertFailedStartup(session, f, remote)
+    }
+
+    @Test
+    fun `projection revoked while playback opens fails startup rather than losing the stop`() {
+        val remote = FakeSource(Stream.THEM, ManualClock(), listOf(toneChunk()))
+        remote.onOpen = { remote.platformStops("projection-stopped") }
+        val f = fixture(tier = CaptureTier.PLAYBACK, remote = remote)
+        val session = sessions.last()
+        assertNull(session.open())
+        awaitSink(f, Stream.ME)
+        val error = session.commit()
+        assertEquals(CaptureErrorCode.PROJECTION_STOPPED, error?.code)
+        assertEquals(Stream.THEM, error?.stream)
+        assertFailedStartup(session, f, remote)
+    }
+
+    private fun assertFailedStartup(session: CaptureSession, f: Fixture, remote: FakeSource) {
+        assertEquals(CapturePhase.FAILED, session.state().phase)
+        assertEquals(CapturePhase.FAILED, lastState.phase)
+        assertNull(f.sink.started())
+        assertTrue("a recorder was left open", f.mic.closed && remote.closed)
+        assertTrue("failure retained pre-roll", !f.dir.exists())
+        assertNull(session.stop())
+        assertEquals(0, f.finalizer.calls)
+    }
+
+    @Test
     fun `a projection stop keeps the microphone session and reports the reason`() {
         val remote = FakeSource(Stream.THEM, ManualClock(), List(4) { toneChunk() })
         val f = fixture(tier = CaptureTier.PLAYBACK, remote = remote)
         sessions.last().open()
         assertNull(sessions.last().commit())
-        awaitSink(f, Stream.ME)
+        awaitSink(f, Stream.ME, 2)
+        awaitSink(f, Stream.THEM, 2)
+        val before = sessions.last().state()
         remote.platformStops("projection-stopped")
+        val interrupted = lastState
+        val result = sessions.last().stop()
 
-        assertEquals(CapturePhase.RECORDING, lastState.phase)
-        assertEquals("projection-stopped", lastState.remoteStoppedReason)
+        assertTrue(before.remoteLevel > 0f && before.micLevel > 0f)
+        assertEquals(CapturePhase.RECORDING, interrupted.phase)
+        assertEquals("projection-stopped", interrupted.remoteStoppedReason)
+        assertEquals("stopped playback must not show an active signal", 0f, interrupted.remoteLevel, 0f)
+        assertEquals(before.micLevel, interrupted.micLevel, 0f)
         assertTrue(f.sink.events.any { it is CaptureEvent.RemoteStopped })
 
-        val result = sessions.last().stop()
         assertTrue(result?.audioFile?.exists() == true)
         assertEquals(CapturePhase.FINISHED, lastState.phase)
     }

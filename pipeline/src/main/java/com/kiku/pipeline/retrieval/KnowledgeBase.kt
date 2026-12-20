@@ -19,7 +19,8 @@ class KnowledgeBase(
     private val bm25Floor: Double = 0.01,
     private val denseFloor: Double = 0.10,
     private val rrfK: Int = 60,
-    private val embeddingBatchSize: Int = 16
+    private val embeddingBatchSize: Int = 16,
+    private val cachedOnly: Boolean = false
 ) {
 
     private val cache = KnowledgeIndexCache()
@@ -100,7 +101,7 @@ class KnowledgeBase(
                 fileChunks.forEachIndexed { index, chunk ->
                     vectorsForFile.getOrNull(index)?.let { vectors[chunk.id] = it }
                 }
-            } else if (embedder != null) {
+            } else if (embedder != null && !cachedOnly) {
                 pending += fileChunks
             }
             entries += CachedDocument(
@@ -151,7 +152,7 @@ class KnowledgeBase(
                 (completed + 1)..minOf(completed + batch.size, pending.size)
             )
             onProgress(status)
-            val result = runCatching { embedder?.embed(batch.map { it.embeddingText }) }.getOrElse {
+            val result = runCatching { embedder?.embed(batch.map(embedder::documentInput)) }.getOrElse {
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 degradedReason = "embedding failed: ${it.message ?: it::class.simpleName}"
                 null
@@ -192,7 +193,7 @@ class KnowledgeBase(
     private suspend fun denseHits(query: String, limit: Int): List<Pair<String, Double>> {
         val model = embedder ?: return emptyList()
         if (vectors.isEmpty()) return emptyList()
-        val queryVector = runCatching { model.embed(listOf(query)).firstOrNull() }.getOrElse {
+        val queryVector = runCatching { model.embedQuery(query) }.getOrElse {
             if (it is kotlinx.coroutines.CancellationException) throw it
             degradedReason = "query embedding failed: ${it.message ?: it::class.simpleName}"
             null

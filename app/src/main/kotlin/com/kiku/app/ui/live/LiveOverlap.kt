@@ -31,25 +31,25 @@ import com.kiku.pipeline.asr.SpeechStage
 
 /** The next streaming draft stays separate even when a retry takes several seconds. */
 @Composable
-internal fun PendingTurn(step: SpeechProgress) {
+internal fun PendingTurn(step: SpeechProgress, showInputs: Boolean) {
     val colors = KikuTheme.colors
     val accent = if (step.stage == SpeechStage.FINALIZING) colors.live else colors.warn
     Column(Modifier.fillMaxWidth().testTag("pending-${step.id}")
         .background(accent.copy(alpha = .08f), RoundedCornerShape(20.dp)).padding(16.dp, 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(step.stage.caption, Modifier.weight(1f), color = accent, style = MaterialTheme.typography.labelLarge)
-            Text(formatClock(step.startMs), color = colors.inkMuted, style = MaterialTheme.typography.labelMedium)
+            SpeechTime(formatClock(step.startMs), step.stream.takeIf { showInputs })
         }
         if (step.text.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
-            Text(step.text, color = colors.inkMuted, style = MaterialTheme.typography.bodyLarge)
+            Text(step.text, color = colors.ink, style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
 
 /** Same time axis, separate utterances. These strips represent durations, not extracted waveforms. */
 @Composable
-internal fun ConcurrentTurns(lines: List<Utterance>, onSpeakerClick: (Utterance) -> Unit) {
+internal fun ConcurrentTurns(lines: List<Utterance>, showInputs: Boolean, onSpeakerClick: (Utterance) -> Unit) {
     val colors = KikuTheme.colors
     val from = lines.first().startMs
     val total = (lines.maxOf { it.endMs } - from).coerceAtLeast(1L)
@@ -59,7 +59,8 @@ internal fun ConcurrentTurns(lines: List<Utterance>, onSpeakerClick: (Utterance)
         lines.forEachIndexed { index, line ->
             key(line.id) {
                 if (index != 0) Spacer(Modifier.height(10.dp))
-                LiveSpeaker(line, "${preciseClock(line.startMs)} – ${preciseClock(line.endMs)}", onSpeakerClick)
+                val time = "${preciseClock(line.startMs)} – ${preciseClock(line.endMs)}"
+                LiveSpeaker(line, time, showInputs, onSpeakerClick)
                 Canvas(Modifier.fillMaxWidth().height(3.dp)) {
                     val a = size.width * (line.startMs - from) / total
                     val width = size.width * (line.endMs - line.startMs).coerceAtLeast(1L) / total

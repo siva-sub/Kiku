@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
@@ -31,8 +32,8 @@ import androidx.compose.ui.unit.sp
 import com.kiku.app.controller.AppSnapshot
 import com.kiku.app.ui.KikuTheme
 import com.kiku.app.ui.LocalReduceMotion
-import kotlinx.coroutines.launch
 import com.kiku.core.Utterance
+import kotlinx.coroutines.launch
 
 /**
  * The transcript is the scrolling surface and the reader's finger always wins. Programmatic scroll must not
@@ -42,8 +43,9 @@ import com.kiku.core.Utterance
 fun LiveTranscript(snapshot: AppSnapshot, onSpeakerClick: (Utterance) -> Unit) {
     val groups = remember(snapshot.transcript) { liveBlocks(snapshot.transcript).asReversed() }
     val pending = snapshot.pendingSpeech.asReversed()
-    val draft = snapshot.provisional.takeIf { it.isNotBlank() }
-    val hasDraft = draft != null || pending.isNotEmpty()
+    val showInputs = snapshot.showSpeechInputs
+    val drafts = snapshot.liveDrafts(showInputs)
+    val hasDraft = drafts.isNotEmpty() || pending.isNotEmpty()
     if (groups.isEmpty() && !hasDraft) {
         EmptyTranscript(snapshot)
         return
@@ -58,7 +60,7 @@ fun LiveTranscript(snapshot: AppSnapshot, onSpeakerClick: (Utterance) -> Unit) {
         else if (!listState.canScrollBackward) following = true
     }
     // Index zero is the bottom, so a lengthening draft never pushes the newest words off-screen.
-    LaunchedEffect(groups.firstOrNull()?.lines?.last()?.id, pending.firstOrNull()?.id, draft != null, following) {
+    LaunchedEffect(groups.firstOrNull()?.lines?.last()?.id, pending.firstOrNull()?.id, drafts.size, following) {
         if (following && !dragged) listState.scrollToItem(0)
     }
     Box(Modifier.fillMaxSize()) {
@@ -68,13 +70,13 @@ fun LiveTranscript(snapshot: AppSnapshot, onSpeakerClick: (Utterance) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            if (draft != null) {
-                item(key = "draft") { key(snapshot.provisionalId) { DraftLine(draft) } }
+            draftRows(drafts, snapshot.importingAudio)
+            itemsIndexed(pending, key = { _, step -> "pending:${step.id}" }) { _, step ->
+                PendingTurn(step, showInputs)
             }
-            itemsIndexed(pending, key = { _, step -> "pending:${step.id}" }) { _, step -> PendingTurn(step) }
             itemsIndexed(groups, key = { _, group -> "turn:${group.lines.first().id}" }) { index, block ->
-                if (block.concurrent) ConcurrentTurns(block.lines, onSpeakerClick)
-                else LiveGroup(block.lines, latest = !hasDraft && index == 0, onSpeakerClick)
+                if (block.concurrent) ConcurrentTurns(block.lines, showInputs, onSpeakerClick)
+                else LiveGroup(block.lines, latest = !hasDraft && index == 0, showInputs, onSpeakerClick)
             }
         }
         if (!following && listState.canScrollBackward) {
@@ -88,8 +90,17 @@ fun LiveTranscript(snapshot: AppSnapshot, onSpeakerClick: (Utterance) -> Unit) {
     }
 }
 
+private fun LazyListScope.draftRows(drafts: List<LiveDraft>, file: Boolean) {
+    for (draft in drafts) {
+        item(key = "draft:${draft.stream}") {
+            key(draft.id) { DraftLine(draft.text, draft.stream, file) }
+        }
+    }
+}
+
 @Composable
 private fun EmptyTranscript(snapshot: AppSnapshot) {
+    if (snapshot.speechQueued) return
     if (snapshot.importingAudio) {
         Text("Text will appear here as the file is transcribed. You can switch apps.",
             color = KikuTheme.colors.inkMuted, modifier = Modifier.padding(24.dp))
@@ -104,14 +115,14 @@ private fun EmptyLive(elapsedMs: Long) {
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            if (elapsedMs > 20_000) "No audio yet — check input" else "Listening for the first voice",
+            if (elapsedMs > 20_000) "No words yet — check input levels" else "Listening for the first voice",
             color = if (elapsedMs > 20_000) colors.warn else colors.ink,
             fontSize = 17.sp,
             fontWeight = FontWeight.SemiBold
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Words appear as you speak. A draft can change until the speaker finishes.",
+            "Live text can lag behind the audio. A draft can change until the speaker finishes.",
             color = colors.inkMuted,
             fontSize = 13.sp
         )

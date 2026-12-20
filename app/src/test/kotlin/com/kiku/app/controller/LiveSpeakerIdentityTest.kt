@@ -36,6 +36,17 @@ class LiveSpeakerIdentityTest {
         text = "later", cleaned = "Later.", rawWordTimings = emptyList())
 
     @Test
+    fun `replay promotes owner votes only on the matching input and never a parallel stream`() {
+        val local = first.copy(id = "local", stream = Stream.ME, speaker = SpeakerLabel.Local(1))
+        val owner = last.copy(stream = Stream.ME, speaker = SpeakerLabel.You)
+        val rows = linkedMapOf(first.id to first, local.id to local)
+        val vote = RoutedVoices.Decision(owner.speaker, rows.mapValues { it.value.speaker })
+        rows.promoteReplayVotes(owner, vote)
+        assertEquals(first, rows[first.id])
+        assertEquals(local.copy(speaker = SpeakerLabel.You), rows[local.id])
+    }
+
+    @Test
     fun `promotion keeps exact text IDs and clocks through live display durable replay and save`() {
         val store = SessionStore(folder.root)
         val maybe = first.copy(id = "maybe", speaker = SpeakerLabel.Maybe(person, "Kim"),

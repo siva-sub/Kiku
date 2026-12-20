@@ -1,6 +1,7 @@
 package com.kiku.app.player
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,13 +10,22 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.ExoPlayer
+import com.kiku.app.audio.AudioCopies
+import com.kiku.app.audio.AudioVersion
+import com.kiku.app.audio.AudioVersions
+import com.kiku.app.audio.cleanSavedAudio
 import com.kiku.core.PlaybackCursor
 import com.kiku.core.PlaybackState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -26,11 +36,26 @@ import java.io.File
  * about the transcript — [cursor] is the only thing the UI reads, and it is a pure value from `core` so the
  * highlight rules stay unit-tested while the decoder does as it likes.
  */
-class SessionPlayer(context: Context, private val scope: CoroutineScope) {
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class SessionPlayer(
+    context: Context,
+    private val scope: CoroutineScope,
+    private val processAudio: suspend (suspend () -> Unit) -> Unit = { it() }
+) {
 
     // Built on the caller's thread, which is the main thread: ExoPlayer requires it, and this class is created
     // from composition (remember { }) so there is exactly one per screen.
-    private val player: ExoPlayer = ExoPlayer.Builder(context).build()
+    private val audition = AuditionProcessor()
+    private val player = ExoPlayer.Builder(context, ListeningRenderers(context, audition)).build()
+    internal var listening by mutableStateOf(ListenTrack.BOTH)
+        private set
+
+    internal fun listen(track: ListenTrack) {
+        if (track == listening || audioVersions == null) return
+        listening = track
+        audition.track = track
+        selectAudio(selectedAudio) // Flush queued stereo audio at the existing cursor.
+    }
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -42,7 +67,7 @@ class SessionPlayer(context: Context, private val scope: CoroutineScope) {
                     else -> PlaybackState.PAUSED
                 }
             )
-            if (!isPlaying) ticker?.cancel()
+            if (isPlaying) startTicker() else ticker?.cancel()
         }
 
         override fun onPlaybackStateChanged(state: Int) {
@@ -64,10 +89,14 @@ class SessionPlayer(context: Context, private val scope: CoroutineScope) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            // The message can carry a path, so the UI gets a content-free sentence instead.
-            playbackError = "The audio for this session could not be played."
             ticker?.cancel()
-            cursor = PlaybackCursor(state = PlaybackState.UNAVAILABLE, durationMs = cursor.durationMs)
+            val failure = selectedAudio.playbackFailure(error.errorCode)
+            if (failure.retryOriginal) {
+                selectAudio(AudioVersion.ORIGINAL)
+            } else {
+                cursor = cursor.copy(state = PlaybackState.UNAVAILABLE)
+            }
+            playbackError = failure.message
         }
     }
 
@@ -78,6 +107,19 @@ class SessionPlayer(context: Context, private val scope: CoroutineScope) {
         private set
 
     private var ticker: Job? = null
+    private val appContext = context.applicationContext
+    private var inspectCopies: Job? = null
+    private var cleanup: Job? = null
+    private val percent = MutableStateFlow<Int?>(null)
+    internal val cleanupProgress = percent.asStateFlow()
+    internal var audioVersions by mutableStateOf<AudioVersions?>(null)
+        private set
+    internal var selectedAudio by mutableStateOf(AudioVersion.ORIGINAL)
+        private set
+    internal var processingAudio by mutableStateOf<AudioVersion?>(null)
+        private set
+    internal var cleanupError by mutableStateOf<String?>(null)
+        private set
 
     // Registered after both fields exist, so the listener can read `player` without a lazy or lateinit dance.
     init {
@@ -90,20 +132,93 @@ class SessionPlayer(context: Context, private val scope: CoroutineScope) {
      */
     fun load(file: File?, durationHintMs: Long) {
         ticker?.cancel()
+        inspectCopies?.cancel()
+        cancelCleanup()
+        audioVersions = null
+        listening = ListenTrack.BOTH
+        audition.track = ListenTrack.BOTH
+        selectedAudio = AudioVersion.ORIGINAL
+        cleanupError = null
+        player.pause()
         player.stop()
         player.clearMediaItems()
+        player.playbackParameters = PlaybackParameters.DEFAULT
         playbackError = null
-        if (file == null || !file.exists()) {
+        if (file == null) {
             cursor = PlaybackCursor(state = PlaybackState.UNAVAILABLE, durationMs = durationHintMs)
             return
         }
-        player.setMediaItem(MediaItem.fromUri(file.toURI().toString()))
-        player.prepare()
+        // Prepare only the preferred file. Starting the original first races the saved capture policy.
         cursor = PlaybackCursor(state = PlaybackState.READY, durationMs = durationHintMs)
+        inspectCopies = scope.launch {
+            val copies = try {
+                withContext(Dispatchers.IO) { AudioCopies(file).versions() }
+            } catch (_: java.io.IOException) {
+                AudioVersions(file)
+            }
+            if (!isActive) return@launch
+            audioVersions = copies
+            selectAudio(copies.preferred)
+            if ((copies.noiseSuppression || copies.personalMic) && copies.cleaned == null) {
+                cleanupError = "Cleaned audio unavailable. Original retained."
+            }
+        }
+    }
+
+    /** Compare at the current sample time without losing playback speed or the reader’s follow choice. */
+    internal fun selectAudio(version: AudioVersion) {
+        val versions = audioVersions ?: return
+        val file = versions.file(version) ?: return
+        val next = cursor.changingSource(if (player.isPlaying) player.currentPosition else null, player.playWhenReady)
+        ticker?.cancel()
+        player.pause()
+        playbackError = null
+        cursor = next
+        selectedAudio = version
+        player.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)), next.positionMs)
+        player.prepare()
+        if (next.isPlaying) play()
+    }
+
+    @Suppress("TooGenericExceptionCaught") // MediaCodec exceptions may contain paths or private metadata.
+    internal fun cleanAudio(version: AudioVersion) {
+        val versions = audioVersions ?: return
+        if (cleanup?.isCompleted == false || versions.file(version) != null) return
+        if (version == AudioVersion.ROOM && !versions.canRecoverRoom) return
+        cleanupError = null
+        processingAudio = version
+        percent.value = 0
+        cleanup = scope.launch {
+            try {
+                processAudio {
+                    audioVersions = cleanSavedAudio(appContext, versions.original, version) { percent.value = it }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                val action = when (version) {
+                    AudioVersion.ENHANCED -> "enhance"
+                    AudioVersion.ROOM -> "recover room"
+                    else -> "clean"
+                }
+                cleanupError = "Could not $action audio. Check free space. The original is unchanged."
+            } finally {
+                percent.value = null
+                processingAudio = null
+            }
+        }
+    }
+
+    internal fun cancelCleanup() {
+        cleanup?.cancel()
     }
 
     fun play() {
         if (cursor.state == PlaybackState.UNAVAILABLE) return
+        if (audioVersions == null) {
+            cursor = cursor.play()
+            return
+        }
         if (cursor.state == PlaybackState.ENDED) {
             player.seekTo(0)
             cursor = cursor.copy(positionMs = 0)
@@ -124,10 +239,11 @@ class SessionPlayer(context: Context, private val scope: CoroutineScope) {
     /** A transcript line, a citation, or a scrub: all three are the same operation with the same clamping. */
     fun seekTo(positionMs: Long) {
         if (cursor.state == PlaybackState.UNAVAILABLE) return
-        val clamped = positionMs.coerceIn(0, cursor.durationMs.takeIf { it > 0 } ?: positionMs)
-        player.seekTo(clamped)
-        // Cursor owns the highlight even while paused; the next tick reconciles with the decoder.
-        cursor = cursor.seekTo(clamped)
+        val target = cursor.seekTo(positionMs)
+        // A seek from ENDED must not restart playback until the reader presses Play.
+        if (cursor.state == PlaybackState.ENDED) player.pause()
+        if (audioVersions != null) player.seekTo(target.positionMs)
+        cursor = target
     }
 
     fun setSpeed(speed: Float) {
@@ -145,6 +261,8 @@ class SessionPlayer(context: Context, private val scope: CoroutineScope) {
     }
 
     fun release() {
+        inspectCopies?.cancel()
+        cancelCleanup()
         ticker?.cancel()
         player.release()
     }

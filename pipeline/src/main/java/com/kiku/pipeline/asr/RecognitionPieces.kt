@@ -30,6 +30,24 @@ data class RecognitionPieces(val pieces: List<String>, val seconds: List<Float>)
     private companion object { const val RATE = 16_000 }
 }
 
+/** A reliable clock can split a switch without losing a word to a shorter second decode. */
+internal fun RecognitionPieces.handoff(mixed: LiveSegment, audio: FloatArray, cut: Int): List<LiveSegment>? {
+    if (audio.size != mixed.span.sampleCount || cut !in 8_000..audio.size - 8_000) return null
+    val parts = partition(mixed.text, listOf(cut, audio.size)) ?: return null
+    if (parts.any { part -> part.none(Char::isLetterOrDigit) }) return null
+    return parts.mapIndexed { index, text ->
+        val start = if (index == 0) 0 else cut
+        val end = if (index == 0) cut else audio.size
+        // The new sides have not had independent VAD. Guard the join and never use these for enrolment.
+        val exclusive = audio.copyOfRange(start + 960, end - 960)
+        val span = mixed.span.copy(
+            id = "${mixed.span.id}/turn-$index", startSample = mixed.span.startSample + start,
+            endSample = mixed.span.startSample + end, voicedSamples = exclusive.size
+        )
+        LiveSegment(span, text, voicedAudio = exclusive, anonymousPrimary = true, decoderName = mixed.decoderName)
+    }
+}
+
 /** Local activity is not cross-window speaker identity. Only guarded solo PCM enters anonymous clustering. */
 private data class Region(val from: Int, val until: Int, val exclusive: Boolean)
 
@@ -71,7 +89,8 @@ internal fun DiariZenTurns.recover(
             endSample = mixed.span.startSample + ends[index],
             voicedSamples = solo?.size ?: 0
         )
-        LiveSegment(span, words, voicedAudio = solo, unresolvedOverlap = solo == null, anonymousPrimary = solo != null)
+        LiveSegment(span, words, voicedAudio = solo, unresolvedOverlap = solo == null,
+            anonymousPrimary = solo != null, decoderName = mixed.decoderName)
     }
     return output.takeIf { turns -> turns.any { it.anonymousPrimary } }
 }

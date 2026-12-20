@@ -136,6 +136,7 @@ class KikuAppTest {
                 elapsedMs = 65_000,
                 transcript = transcript,
                 provisional = "and the next item is",
+                captureTier = com.kiku.core.CaptureTier.PLAYBACK,
                 micLevel = 0.4f,
                 remoteLevel = 0.7f
             )
@@ -150,11 +151,28 @@ class KikuAppTest {
 
         compose.onNodeWithContentDescription("Pause recording").performClick()
         compose.onNodeWithContentDescription("Mute microphone").performClick()
-        compose.onNodeWithText("Stop").performClick()
+        compose.onNodeWithText("Stop & save").performClick()
 
         org.junit.Assert.assertTrue(controller.actions.contains("pauseResume"))
         org.junit.Assert.assertTrue(controller.actions.contains("toggleMute"))
         org.junit.Assert.assertTrue(controller.actions.contains("stop"))
+    }
+
+    @Test
+    fun discardRequiresExplicitConfirmationAndCancelKeepsRecording() {
+        val controller = FakeAppController(AppSnapshot(
+            consentAccepted = true, setupComplete = true, liveSessionId = "live",
+            phase = com.kiku.core.SessionPhase.RECORDING, speechQueued = true
+        ))
+        compose.setContent { KikuApp(controller) }
+        compose.onNodeWithText("Discard").performClick()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Stop & save").assertExists()
+        org.junit.Assert.assertFalse(controller.actions.any { it == "stop" || it.startsWith("discard:") })
+        compose.onNodeWithText("Discard").performClick()
+        compose.onNodeWithText("Move to Trash").performClick()
+        org.junit.Assert.assertEquals(1, controller.actions.count { it == "discard:live" })
+        org.junit.Assert.assertFalse(controller.actions.contains("stop"))
     }
 
     @Test

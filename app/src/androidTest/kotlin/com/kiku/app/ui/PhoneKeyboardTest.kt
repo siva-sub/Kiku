@@ -202,7 +202,12 @@ class PhoneKeyboardTest {
     @Test fun inlineEditing() {
         show("Sessions")
         node("session-row-${TestData.SESSION_ID}").performClick()
-        node("transcript-row-u1").performClick()
+        compose.onNodeWithText("Let us start with the pricing deck.", useUnmergedTree = true)
+            .performTouchInput { click() }
+        node("edit-turn-input").assertDoesNotExist()
+        waitKeyboard(owner("session-transcript"), false)
+        node("turn-actions-u1").performClick()
+        node("turn-action-edit").performClick()
         type("edit-turn-input", "Progress and timelines")
         verify("edit", "edit-turn-input", "edit-turn-next", "edit-turn-save", "edit-turn-cancel")
         node("edit-turn-next").performClick()

@@ -1,6 +1,7 @@
 package com.kiku.app.controller
 
 import android.net.Uri
+import com.kiku.app.audio.AudioVersion
 import com.kiku.app.capture.M4aMuxer
 import com.kiku.app.files.AudioImport
 import com.kiku.app.files.ImportProgressService
@@ -78,21 +79,26 @@ internal class AudioBatch(
         }
     }
 
-    @Synchronized fun replay(id: String, language: MeetingLanguage?) {
+    private fun replayRefusal(id: String, state: AppSnapshot, queued: Boolean): String? = when {
+        state.archivedMeetings.any { it.sessionId == id } || id in state.recoverySessionIds ->
+            "Choose a completed, unarchived meeting"
+        state.modelChecks.runningPackId != null || state.notesProgress != null -> "Finish processing first"
+        queued && env.gateway.selected(Role.ASR).providerClass != ProviderClass.ON_DEVICE ->
+            "Select on-device speech to process queued meetings"
+        else -> null
+    }
+
+    @Synchronized fun replay(
+        id: String, language: MeetingLanguage?, audio: AudioVersion?, queued: Boolean = false
+    ) {
         if (active != null || RuntimeBudget.anyCaptureActive(env)) return reject("Finish the active job first")
         val state = env.snapshot.value
-        if (state.archivedMeetings.any { it.sessionId == id } || id in state.recoverySessionIds) {
-            return reject("Choose a completed, unarchived meeting")
-        }
-        if (state.modelChecks.runningPackId != null || state.notesProgress != null) return reject("Finish processing first")
-        val playback = state.document?.takeIf { it.id == id }?.audioFile
+        replayRefusal(id, state, queued)?.let { return reject(it) }
+        val original = if (queued) File(env.store.audioDirectory(id), "meeting.m4a")
+            else state.document?.takeIf { it.id == id }?.audioFile
             ?: return reject("Saved recording not available")
-        val target = env.gateway.selected(Role.ASR).providerClass
-        if (target == ProviderClass.ON_DEVICE) {
-            SpeechRuntimes(env, providers).readiness()?.let { return reject(it) }
-        } else if (target.speechEndpoint == null || env.gateway.readiness(Role.ASR) != ProviderReadiness.Ready) {
-            return reject("Choose on-device speech or set up Deepgram or ElevenLabs first")
-        }
+        val target = if (queued) ProviderClass.ON_DEVICE else env.gateway.selected(Role.ASR).providerClass
+        replayUnavailable(target, audio)?.let { return reject(it) }
         val batch = Batch(language, target, replay = true)
         begin(batch, id, 1, 0)
         try {
@@ -104,11 +110,22 @@ internal class AudioBatch(
         active = batch
         batch.worker = env.work("replay-transcript") {
             sessions.flushMyNotes(id)
-            TranscriptReplay(env, providers).create(id, playback, target, language)
+            val playback = if (queued) recoveredPlayback(env.store.audioDirectory(id)) ?: original else original
+            val selected = if (queued) env.queuedAudio(id, playback) else audio
+            TranscriptReplay(env, providers).create(id, playback, target, language, selected)
+            DeferredSpeech(env.store.audioDirectory(id)).clear()
             batch.saved++
             batch.lastSaved = id
             sessions.load(id)
         }.also { job -> job.invokeOnCompletion { cause -> finished(batch, cause) } }
+    }
+
+    private fun replayUnavailable(target: ProviderClass, audio: AudioVersion?): String? = when {
+        target == ProviderClass.ON_DEVICE -> SpeechRuntimes(env, providers).readiness()
+        audio != null && audio != AudioVersion.ORIGINAL -> "Choose on-device speech to transcribe a processed copy"
+        target.speechEndpoint == null || env.gateway.readiness(Role.ASR) != ProviderReadiness.Ready ->
+            "Choose on-device speech or set up Deepgram or ElevenLabs first"
+        else -> null
     }
 
     @Synchronized fun cancel() {
@@ -119,6 +136,7 @@ internal class AudioBatch(
     private fun begin(batch: Batch, id: String, position: Int, waiting: Int) {
         env.startVoiceReview(id)
         env.update { it.copy(phase = SessionPhase.TRANSCRIBING, liveSessionId = id, transcript = emptyList(),
+            promptStatus = null, lastDecoder = null,
             navigation = AppNavigation(System.nanoTime(), AppDestination.NOW), importingAudio = true,
             importPosition = position, importRemaining = waiting, importBatchId = batch.token,
             importLanguage = batch.language, reprocessing = batch.replay,

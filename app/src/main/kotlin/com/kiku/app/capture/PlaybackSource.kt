@@ -168,13 +168,16 @@ class PlaybackSource(
             .setSampleRate(CaptureAudio.SAMPLE_RATE_HZ)
             .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
             .build()
-        val bufferBytes = maxOf(minBuffer * 2, CaptureAudio.CHUNK_SAMPLES * CaptureAudio.BYTES_PER_SAMPLE * 5)
+        val bufferBytes = CaptureAudio.recordBufferBytes(minBuffer)
         val created = try {
             AudioRecord.Builder()
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(bufferBytes)
                 .setAudioPlaybackCaptureConfig(config)
                 .build()
+        } catch (failure: SecurityException) {
+            throw CaptureSourceException(CaptureErrorCode.RECORD_AUDIO_PERMISSION,
+                "Android revoked playback capture access", failure)
         } catch (failure: Exception) {
             CaptureLog.playbackError("AudioRecord creation failed: ${failure.message}")
             throw CaptureSourceException(
@@ -183,6 +186,10 @@ class PlaybackSource(
                 failure
             )
         }
+        return requireInitialized(created)
+    }
+
+    private fun requireInitialized(created: AudioRecord): AudioRecord {
         if (created.state != AudioRecord.STATE_INITIALIZED) {
             created.release()
             throw CaptureSourceException(CaptureErrorCode.TIER_UNAVAILABLE, "playback AudioRecord is not initialised")

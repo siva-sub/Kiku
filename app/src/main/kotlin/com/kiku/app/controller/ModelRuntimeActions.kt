@@ -32,7 +32,7 @@ internal class ModelRuntimeActions(
                 env.update { it.copy(modelChecks = it.modelChecks.copy(runningPackId = packId, error = null)) }
                 run = env.scope.launch(Dispatchers.IO + CoroutineName("kiku-model-check")) {
                     try {
-                        exclusive { probe(packId) }
+                        env.withModelStage(ModelStage.CHECK) { exclusive { probe(packId) } }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {

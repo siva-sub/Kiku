@@ -21,6 +21,15 @@ internal class TranscriptWindow {
         utterances.forEach(::put)
     }
 
+    /** Context stops at the actionable turn, even when consent allowed later speech to arrive. */
+    fun through(turn: Utterance, limit: Int): List<String> {
+        if (limit <= 0) return emptyList()
+        return byId.values.asSequence().filter {
+            it.sessionId == turn.sessionId && it.id != turn.id && it.startMs <= turn.startMs &&
+                it.droppedReason == null && !it.hiddenByUser
+        }.sortedBy { it.startMs }.map { it.id }.toList().takeLast(limit - 1) + turn.id
+    }
+
     fun recent(limit: Int): List<String> = byId.values
         .sortedBy { it.startMs }
         .takeLast(limit.coerceAtLeast(0))

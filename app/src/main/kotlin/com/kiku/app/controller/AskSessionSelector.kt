@@ -12,7 +12,11 @@ internal data class AskTarget(val sessionId: String, val isLive: Boolean)
 internal object AskSessionSelector {
     /** The floating prompt and live composer are always about capture, even with an old document still loaded. */
     fun fromLiveSurface(state: AppSnapshot): AskTarget? =
-        if (state.importingAudio || !state.aiEnabled) null else select(null, state.liveSessionId)
+        when {
+            state.phase != com.kiku.core.SessionPhase.RECORDING -> null
+            state.importingAudio || !state.aiEnabled || state.speechQueued -> null
+            else -> select(null, state.liveSessionId)
+        }
 
     fun select(documentId: String?, liveSessionId: String?): AskTarget? = when {
         documentId != null -> AskTarget(documentId, documentId == liveSessionId)

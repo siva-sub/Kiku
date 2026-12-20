@@ -1,5 +1,6 @@
 package com.kiku.app.controller
 
+import com.kiku.app.capture.CapturePhase
 import com.kiku.app.capture.CaptureState
 import com.kiku.core.SessionPhase
 import com.kiku.core.Suggestion
@@ -59,7 +60,7 @@ internal object LiveOverlayProjection {
             suggestion = if (sessionId != null && snapshot.aiEnabled) {
                 snapshot.suggestions.firstOrNull()?.boundedTo(preferences.previewEnabled, unreadCount, latestSeen)
             } else null,
-            notice = notice.takeIf { sessionId != null },
+            notice = notice.takeIf { sessionId != null } ?: snapshot.promptApproval(sessionId),
             transcriptLines = if (sessionId != null && preferences.previewEnabled) {
                 transcriptLines(snapshot)
             } else emptyList(),
@@ -97,12 +98,26 @@ internal object LiveOverlayProjection {
             .takeLast(LiveSurfaceState.MAX_TRANSCRIPT_LINES)
             .map { it.toSurfaceLine(provisional = false) }
         val provisionalId = "provisional:${snapshot.liveSessionId ?: "session"}"
-        val provisional = snapshot.provisional
-            .takeIf(String::isNotBlank)
-            ?.let { SurfaceTranscriptLine(provisionalId, "Draft", it, provisional = true) }
         val pending = snapshot.pendingSpeech.lastOrNull { it.text.isNotBlank() }
-            ?.let { SurfaceTranscriptLine(provisionalId, it.stage.caption, it.text, provisional = true) }
-        return (finished + listOfNotNull(provisional ?: pending)).takeLast(LiveSurfaceState.MAX_TRANSCRIPT_LINES)
+        val active = snapshot.speechDrafts.values.sortedBy { it.id == snapshot.provisionalId }
+            .map { it.text }.ifEmpty { listOfNotNull(snapshot.provisional.takeIf(String::isNotBlank)) }
+        val preview = buildList {
+            pending?.let { add(it.text) }
+            addAll(active)
+        }
+        if (preview.isEmpty()) return finished
+        val speaker = when {
+            active.isEmpty() -> checkNotNull(pending).stage.caption
+            preview.size > 1 -> "Drafts · ${preview.size}"
+            else -> "Draft"
+        }
+        val budget = 114 / preview.size
+        val captions = preview.joinToString("\n") { value ->
+            val line = value.replace('\n', ' ')
+            if (line.length <= budget) line else "…" + line.takeLast(budget - 1).dropWhile { it.isLowSurrogate() }
+        }
+        val draft = SurfaceTranscriptLine(provisionalId, speaker, captions, provisional = true)
+        return (finished + draft).takeLast(LiveSurfaceState.MAX_TRANSCRIPT_LINES)
     }
 
     private fun Utterance.toSurfaceLine(provisional: Boolean) = SurfaceTranscriptLine(
@@ -140,6 +155,14 @@ internal data class ControlsFallback(
  * A constant, content-free sentence. It names no transcript text, session title or app package; the action opens
  * focusable Kiku, which owns the actual resume.
  */
+internal fun AppSnapshot.promptApproval(id: String?): SurfaceNotice? {
+    if (id == null || id != liveSessionId) return null
+    if (!aiEnabled || importingAudio) return null
+    if (pendingEgressRole != com.kiku.pipeline.gateway.Role.SUGGESTIONS) return null
+    return SurfaceNotice(kind = SurfaceNoticeKind.INFO, text = "Open Kiku to approve live prompts",
+        actionLabel = "Open Kiku", action = LiveSurfaceAction.OpenKiku)
+}
+
 internal val controlsUnavailableNotice = SurfaceNotice(
     kind = SurfaceNoticeKind.WARN,
     text = "Controls are unavailable while Kiku is in the background. The meeting was paused; open Kiku to " +
@@ -159,6 +182,24 @@ internal fun controlsFallback(state: LiveSurfaceState, overlayWindowVisible: Boo
         return ControlsFallback(pauseCapture = false, notice = null)
     }
     return ControlsFallback(pauseCapture = true, notice = controlsUnavailableNotice)
+}
+
+/** Coalesce repeated meter updates only until the pause is acknowledged or controls become available. */
+internal class ControlsPauseGate {
+    private var pendingFor: String? = null
+
+    fun next(
+        state: LiveSurfaceState, overlayWindowVisible: Boolean, snapshot: AppSnapshot, capture: CaptureState
+    ): ControlsFallback {
+        val fallback = controlsFallback(state, overlayWindowVisible)
+        // The bridge toggles pause. The recorder can already be paused before the UI receives that update.
+        val target = state.sessionId?.takeIf { fallback.pauseCapture }
+            ?.takeIf { !snapshot.paused && bridgeAccepts(LiveSurfaceAction.TogglePause(it), snapshot) }
+            ?.takeIf { capture.sessionId == it && capture.phase == CapturePhase.RECORDING && !capture.paused }
+        val request = target != null && target != pendingFor
+        pendingFor = target
+        return if (request) fallback else ControlsFallback(pauseCapture = false, notice = null)
+    }
 }
 
 /** Maps the overlay's typed command to the parent's navigation request; no command carries free text. */
@@ -186,7 +227,7 @@ internal fun navigationFor(
     LiveSurfaceAction.OpenSourceInfo -> LiveSurfaceNavigation(KikuDestination.SOURCE_INFO)
     LiveSurfaceAction.OpenNotificationSettings -> LiveSurfaceNavigation(KikuDestination.NOTIFICATION_SETTINGS)
     is LiveSurfaceAction.TogglePause, is LiveSurfaceAction.ToggleMute, is LiveSurfaceAction.Stop,
-    is LiveSurfaceAction.Prompt -> null
+    is LiveSurfaceAction.Discard, is LiveSurfaceAction.Prompt -> null
 }
 
 /**

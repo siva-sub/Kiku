@@ -95,6 +95,7 @@ class EnglishFinalsTest {
         assertEquals(1, splits)
         assertEquals(listOf(0, 1), lines.map { it.sourceIndex })
         assertEquals(listOf("refined", "MANDARIN"), lines.map { it.text })
+        assertEquals(listOf("Kroko XL", "VoxNexus Mandarin"), lines.map { it.decoderName })
         assertArrayEquals(tracks.first(), english.single(), 0f)
         lines.forEachIndexed { i, line ->
             assertEquals(0L, line.span.startSample)
@@ -155,6 +156,7 @@ class EnglishFinalsTest {
             { VadChunkClassifier { true } })
         val lines = runTurn(first + pcm(scale = -1f), replay, "en", "en", "weak-en", "weak-zh")
         assertEquals(listOf("refined", "MANDARIN"), lines.map { it.text })
+        assertEquals(listOf("Kroko XL", "VoxNexus Mandarin"), lines.map { it.decoderName })
         assertArrayEquals(first, english.single(), 0f)
         assertEquals(listOf(0L, first.size.toLong()), lines.map { it.span.startSample })
         close()
@@ -201,6 +203,7 @@ class EnglishFinalsTest {
         for (code in listOf("en", "weak-en", "weak-en", "en")) {
             val line = runTurn(pcm(), single, code).single()
             assertEquals("ENGLISH", line.text)
+            assertEquals("VoxNexus English", line.decoderName)
             assertFalse(line.unresolvedOverlap)
         }
         assertEquals("MANDARIN", runTurn(pcm(scale = -1f), single, "weak-zh").single().text)

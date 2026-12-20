@@ -32,7 +32,9 @@ internal class AppEnvironment(val context: Context) {
     val speechStandby = SpeechStandby<WarmSpeech>(scope, ttlMs = 45_000)
     val preferences = context.getSharedPreferences("kiku.settings", Context.MODE_PRIVATE)
     val modelTuning = ModelTuningPreferences(preferences)
-    val store = SessionStore(context.filesDir)
+    // Resolve Android’s app root alias once, before appending any meeting-controlled path.
+    // Child directories and markers must still pass their no-symlink checks.
+    val store = SessionStore(context.filesDir.canonicalFile)
     val notes = NotesStore(store)
     val voiceOffers = VoiceOffers()
     val documents = DocumentAccess(context)
@@ -50,6 +52,9 @@ internal class AppEnvironment(val context: Context) {
         captureTier = enumOrDefault(preferences.getString("capture-tier", null), CaptureTier.MIC_ONLY),
         meetingLanguages = MeetingLanguage.fromCodes(preferences.getStringSet(MEETING_LANGUAGES, null)),
         fastOverlap = preferences.getBoolean(FAST_OVERLAP, defaultFastOverlap()),
+        overlapEnabled = preferences.getBoolean(OVERLAP_ENABLED, true),
+        recordOnly = preferences.getBoolean(RECORD_ONLY, false),
+        autoNotes = preferences.getBoolean(AUTO_NOTES, true),
         amberNetEnabled = preferences.getBoolean(AMBERNET_ENABLED, true),
         aiEnabled = preferences.getBoolean(AI_PREFERENCE, true),
         thinkingLevels = loadThinking(),
@@ -60,15 +65,22 @@ internal class AppEnvironment(val context: Context) {
         externalCommandsEnabled = preferences.getBoolean("external-commands", false)
     ))
     var detector: MeetingDetector? = null
-    val modelMutex = kotlinx.coroutines.sync.Mutex()
+    val textCache = TextRuntimeCache()
+    var releaseKnowledge: () -> Unit = {}
+    val modelLane = ModelLane(::prepareStage)
     val enrolmentActive = java.util.concurrent.atomic.AtomicBoolean(false)
     val dictationActive = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun update(transform: (AppSnapshot) -> AppSnapshot) {
         snapshot.update { current ->
             val next = transform(current).withoutDisabledPrompts()
-            if (next.liveSessionId == current.liveSessionId || next.pendingSpeech.isEmpty()) next
-            else next.copy(pendingSpeech = emptyList())
+            val state = next.reconcileSpeech(current.liveSessionId)
+            val same = state.liveSessionId == current.liveSessionId && state.aiEnabled
+            val live = state.phase == com.kiku.core.SessionPhase.RECORDING && !state.speechQueued
+            val hasGrant = state.searchEnabled || state.voyageActive
+            if (hasGrant && !(same && live)) {
+                state.copy(searchEnabled = false, searchStatus = null, voyageActive = false, voyageStatus = null)
+            } else state
         }
     }
 

@@ -21,12 +21,20 @@ enum class GenerationStatus : int32_t {
     ERROR = 6
 };
 
+// Present only for preformatted specialist passes. The loader polls on the calling thread before
+// each tensor, while the caller cannot yet signal session_cancel with a session handle.
+struct SpecialistLoad {
+    bool (*progress)(float, void *);
+    void *data;
+};
+
 // Loaded once per process. Returns null with [error] set; never aborts the caller.
 KikuLlamaSession *session_create(const std::string &model_path,
                                  int n_ctx,
                                  int n_threads,
                                  bool embeddings,
-                                 std::string &error);
+                                 std::string &error,
+                                 const SpecialistLoad *specialist = nullptr);
 
 // Apply a llama.cpp LoRA adapter from a local GGUF. The adapter is cached for this session; a later call with a
 // different path replaces the active adapter set. Returns false with [error] on an unreadable/incompatible adapter.

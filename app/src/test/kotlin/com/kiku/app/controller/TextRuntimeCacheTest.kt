@@ -16,6 +16,22 @@ import org.junit.Test
 
 class TextRuntimeCacheTest {
 
+    @Test fun `retirement for cleanup drains even a query that is still opening`() = runTest {
+        val cache = TextRuntimeCache()
+        val generator = FakeGenerator()
+        val release = CompletableDeferred<Unit>()
+        val opening = async { cache.query("s", "k", true) { release.await(); OpenedTextRuntime(generator) } }
+        yield()
+        val drain = async { cache.retireAll() }
+        yield()
+        assertFalse(drain.isCompleted)
+        release.complete(Unit)
+        opening.await()
+        drain.await()
+        assertTrue(generator.closed)
+        assertNull(cache.cached("s", "k"))
+    }
+
     private class FakeGenerator : TextGenerator {
         override val providerId: String = "fake-qwen"
         var closed = false

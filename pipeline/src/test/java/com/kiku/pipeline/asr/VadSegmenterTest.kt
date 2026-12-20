@@ -194,6 +194,60 @@ class VadSegmenterTest {
     }
 
     @Test
+    fun `a cap inside a quiet block keeps that whole preroll for a half second interruption at stop`() {
+        val c = ScriptedClassifier()
+        repeat(46) { c.speech(it) }
+        c.silent(46) // The 12 s cap cuts through the quiet block just before a new onset.
+        c.speech(47)
+        c.speech(48)
+        val vad = VadSegmenter("s", Stream.ME, c, minSpeechSamples = 8_000, silenceTimeoutMs = 512)
+        val pause = samples(chunk, -0.1f)
+        val reply = samples(8_000, 0.3f)
+        val base = 73L
+        val events = vad.accept(samples(46 * chunk) + pause + reply, base) + vad.finish()
+        val spans = events.filterIsInstance<VadSegmentEvent.End>().map { it.span }
+        val boundary = base + 46L * chunk
+        assertEquals(listOf(base until boundary, boundary until boundary + chunk + reply.size),
+            spans.map { it.sampleRange() })
+        assertEquals(reply.size, spans.last().voicedSamples)
+        val start = events.filterIsInstance<VadSegmentEvent.Start>().last()
+        assertTrue(start.samples.contentEquals(pause + reply.copyOf(chunk)))
+        assertEquals(chunk, start.voicedTail)
+    }
+
+    @Test
+    fun `a resumed syllable after a short pause stays whole at the forced cap even when stop is immediate`() {
+        val c = ScriptedClassifier()
+        repeat(45) { c.speech(it) }
+        c.silent(45)
+        c.speech(46)
+        val vad = VadSegmenter("pause", Stream.ME, c, minSpeechSamples = 8_000, silenceTimeoutMs = 512)
+        val pause = samples(chunk, -0.02f)
+        val onset = FloatArray(chunk) { (it + 1) / 8192f }
+        val start = 107L
+        val cut = start + 45L * chunk
+        val events = vad.accept(samples(45 * chunk) + pause + onset, start) + vad.finish()
+        val spans = events.filterIsInstance<VadSegmentEvent.End>().map { it.span }
+        assertEquals(listOf(start until cut, cut until (cut + 2 * chunk)), spans.map { it.sampleRange() })
+        assertEquals(chunk, spans.last().voicedSamples)
+        val resumed = events.filterIsInstance<VadSegmentEvent.Start>().last()
+        assertEquals(chunk, resumed.voicedTail)
+        assertTrue(resumed.samples.contentEquals(pause + onset))
+        assertTrue(events.none { it is VadSegmentEvent.Discarded })
+    }
+
+    @Test
+    fun `an onset after a short pause which still fits stays in its existing span`() {
+        val c = ScriptedClassifier()
+        repeat(45) { c.speech(it) }
+        c.speech(46)
+        val vad = VadSegmenter("short", Stream.ME, c, silenceTimeoutMs = 512)
+        val total = VadSegmenter.MAX_SEGMENT_SAMPLES - 1
+        val events = vad.accept(samples(total)) + vad.finish()
+        assertEquals(0L until total.toLong(), events.filterIsInstance<VadSegmentEvent.End>().single().span.sampleRange())
+    }
+
+    @Test
     fun `trailing silence crossing the cap ends once without opening a silent segment`() {
         val classifier = ScriptedClassifier()
         repeat(46) { classifier.speech(it) } // 11.776 s, close enough that one silence chunk crosses 12 s

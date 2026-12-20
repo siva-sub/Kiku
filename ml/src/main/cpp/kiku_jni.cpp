@@ -34,6 +34,14 @@ std::string read_string(JNIEnv *env, jstring value) {
     return text;
 }
 
+// GetStringUTFChars uses modified UTF-8, not the UTF-8 expected by the tokenizer and GBNF parser.
+std::string read_bytes(JNIEnv *env, jbyteArray value) {
+    const jsize size = env->GetArrayLength(value);
+    std::string bytes(static_cast<size_t>(size), '\0');
+    if (size > 0) env->GetByteArrayRegion(value, 0, size, reinterpret_cast<jbyte *>(bytes.data()));
+    return bytes;
+}
+
 jbyteArray to_bytes(JNIEnv *env, const std::string &bytes) {
     auto *array = env->NewByteArray(static_cast<jsize>(bytes.size()));
     if (array && !bytes.empty()) {
@@ -85,6 +93,32 @@ Java_com_kiku_ml_text_LlamaNative_nativeCreate(JNIEnv *env,
         return 0;
     }
     set_create_error({});
+    return static_cast<jlong>(reinterpret_cast<intptr_t>(session));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_kiku_ml_text_LlamaNative_nativeCreatePreformatted(JNIEnv *env,
+                                                           jobject,
+                                                           jstring model_path,
+                                                           jint n_ctx,
+                                                           jint n_threads,
+                                                           jobject cancelled) {
+    jclass cls = env->GetObjectClass(cancelled);
+    if (!cls) return 0;
+    const jmethodID get = env->GetMethodID(cls, "get", "()Z");
+    env->DeleteLocalRef(cls);
+    if (!get) return 0;
+
+    struct Flag { JNIEnv *env; jobject object; jmethodID get; } flag{env, cancelled, get};
+    const kiku::SpecialistLoad load{
+        [](float, void *data) {
+            const auto *f = static_cast<const Flag *>(data);
+            return f->env->CallBooleanMethod(f->object, f->get) == JNI_FALSE && !f->env->ExceptionCheck();
+        },
+        &flag,
+    };
+    std::string error;
+    auto *session = kiku::session_create(read_string(env, model_path), n_ctx, n_threads, false, error, &load);
     return static_cast<jlong>(reinterpret_cast<intptr_t>(session));
 }
 
@@ -151,6 +185,27 @@ Java_com_kiku_ml_text_LlamaNative_nativeGenerate(JNIEnv *env,
                            greedy == JNI_TRUE, output, token_count, on_piece);
     if (env->ExceptionCheck()) return nullptr;
     return to_bytes(env, output);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_kiku_ml_text_LlamaNative_nativeGeneratePreformatted(JNIEnv *env,
+                                                             jobject,
+                                                             jlong handle,
+                                                             jbyteArray prompt,
+                                                             jbyteArray grammar,
+                                                             jint max_tokens,
+                                                             jlong deadline_ms) {
+    KikuLlamaSession *session = as_session(handle);
+    if (!session || !prompt || !grammar) return nullptr;
+    const std::string text = read_bytes(env, prompt);
+    if (env->ExceptionCheck()) return nullptr;
+    const std::string rules = read_bytes(env, grammar);
+    if (env->ExceptionCheck()) return nullptr;
+    std::string output;
+    int32_t token_count = 0;
+    const auto status = kiku::session_generate(session, {}, text, rules, max_tokens, deadline_ms,
+                                               true, output, token_count, {});
+    return status == kiku::GenerationStatus::ENDED ? to_bytes(env, output) : nullptr;
 }
 
 extern "C" JNIEXPORT void JNICALL

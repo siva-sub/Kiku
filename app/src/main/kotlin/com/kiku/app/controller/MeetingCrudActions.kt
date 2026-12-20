@@ -103,8 +103,8 @@ internal class MeetingCrudActions(
             }
         }
 
-    fun removeTurn(id: String, utteranceId: String) = mutate(id, "remove-transcript-turn") {
-        check(editor.hideUtterance(id, utteranceId)) { "That transcript turn no longer exists" }
+    fun removeTurns(id: String, ids: Set<String>) = mutate(id, "remove-transcript-turns") {
+        check(editor.hideUtterances(id, ids)) { "The selected turns are no longer available. Select them again." }
     }
 
     fun undo(id: String) = mutate(id, "undo-meeting-edit") { check(editor.undo(id)) { "Nothing to undo" } }

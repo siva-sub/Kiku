@@ -3,7 +3,8 @@ package com.kiku.pipeline.retrieval
 /**
  * Heading-aware markdown chunker (ADR-0009).
  *
- * Sections are split on markdown headings, small sections are merged until they reach [MIN_WORDS], and large
+ * A heading is a citation boundary even below the target size: merging short sibling sections can
+ * misattribute one account’s terms to another and make the first heading unsearchable. Large
  * sections are windowed at [MAX_WORDS] with [OVERLAP_WORDS] of overlap. The breadcrumb is the heading stack
  * `Pricing > Unit Economics`; it is prepended to the embedded text by [KnowledgeChunk.embeddingText] and is not
  * part of the displayed passage.
@@ -13,18 +14,12 @@ package com.kiku.pipeline.retrieval
  */
 object MarkdownChunker {
 
-    const val MIN_WORDS = 80
     const val MAX_WORDS = 500
     const val OVERLAP_WORDS = MAX_WORDS / 5
 
     fun chunk(document: KnowledgeDocument): List<KnowledgeChunk> {
         val documentTitle = documentTitle(document)
-        val sections = parseSections(document.content)
-        val parts = if (sections.isEmpty()) {
-            splitPlainText(document.content)
-        } else {
-            mergeSections(sections)
-        }
+        val parts = parseSections(document.content)
         return parts.mapIndexed { index, part ->
             KnowledgeChunk(
                 id = "${document.relativePath}#$index",
@@ -38,17 +33,21 @@ object MarkdownChunker {
         }
     }
 
-    private data class Section(val headers: List<String>, val lines: List<String>)
     private data class Part(val text: String, val header: String)
 
-    private fun parseSections(content: String): List<Section> {
-        val sections = mutableListOf<Section>()
-        var headers = emptyList<String>()
+    private fun parseSections(content: String): List<Part> {
+        val sections = mutableListOf<Part>()
+        val headers = arrayOfNulls<String>(6)
         var lines = mutableListOf<String>()
         val fence = Fence()
 
         fun flush() {
-            if (lines.any { it.isNotBlank() }) sections += Section(headers, lines.toList())
+            val text = lines.joinToString("\n").trim()
+            if (text.isNotEmpty()) {
+                val header = headers.filterNotNull().joinToString(" > ")
+                if (wordCount(text) > MAX_WORDS) sections += splitLarge(text, header)
+                else sections += Part(text, header)
+            }
             lines = mutableListOf()
         }
 
@@ -56,8 +55,8 @@ object MarkdownChunker {
             val heading = HEADING.matchEntire(trimmed) ?: return false
             flush()
             val level = heading.groupValues[1].length
-            val title = heading.groupValues[2].trim()
-            headers = (if (level <= headers.size) headers.take(level - 1) else headers) + title
+            headers.fill(null, level)
+            headers[level - 1] = heading.groupValues[2].trim()
             return true
         }
 
@@ -73,43 +72,6 @@ object MarkdownChunker {
         return sections
     }
 
-    private fun mergeSections(sections: List<Section>): List<Part> {
-        val result = mutableListOf<Part>()
-        var pending = ""
-        var pendingHeader = ""
-
-        fun flushPending() {
-            if (pending.isNotBlank()) result += Part(pending.trim(), pendingHeader)
-            pending = ""
-            pendingHeader = ""
-        }
-
-        for (section in sections) {
-            val text = section.lines.joinToString("\n").trim()
-            if (text.isBlank()) continue
-            val breadcrumb = section.headers.joinToString(" > ")
-            val words = wordCount(text)
-
-            when {
-                words < MIN_WORDS -> {
-                    pending = if (pending.isBlank()) text else "$pending\n\n$text"
-                    if (breadcrumb.isNotBlank()) pendingHeader = breadcrumb
-                    if (wordCount(pending) >= MIN_WORDS) flushPending()
-                }
-                words > MAX_WORDS -> {
-                    flushPending()
-                    splitLarge(text, breadcrumb).forEach { result += it }
-                }
-                else -> {
-                    flushPending()
-                    result += Part(text, breadcrumb)
-                }
-            }
-        }
-        flushPending()
-        return result
-    }
-
     private fun splitLarge(text: String, header: String): List<Part> {
         val words = words(text)
         val parts = mutableListOf<Part>()
@@ -121,13 +83,6 @@ object MarkdownChunker {
             start += MAX_WORDS - OVERLAP_WORDS
         }
         return parts
-    }
-
-    private fun splitPlainText(content: String): List<Part> {
-        val text = content.trim()
-        if (text.isBlank()) return emptyList()
-        if (wordCount(text) <= MAX_WORDS) return listOf(Part(text, ""))
-        return splitLarge(text, "")
     }
 
     private fun documentTitle(document: KnowledgeDocument): String {

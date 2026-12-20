@@ -2,6 +2,8 @@ package com.kiku.pipeline.asr
 
 import com.kiku.core.SlotStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 enum class SpeechRoute { ENGLISH, MANDARIN, REGIONAL }
 
@@ -10,7 +12,9 @@ enum class SpeechRoute { ENGLISH, MANDARIN, REGIONAL }
  * A confirmed switch replays that span to a code-switch-capable recognizer, rather than splicing two
  * partial strings at an invented word boundary. Only its final result is committed.
  */
-class SpecialistAsr private constructor(private val models: SpecialistModels) : StreamingAsrSlot {
+class SpecialistAsr private constructor(
+    private val models: SpecialistModels, private val buffered: Boolean = false
+) : StreamingAsrSlot {
     constructor(openId: () -> SpokenLanguageId, openAsr: (SpeechRoute) -> StreamingAsrSlot) :
         this(SpecialistModels(openId, openAsr))
 
@@ -60,10 +64,15 @@ class SpecialistAsr private constructor(private val models: SpecialistModels) : 
         importRoute = language
     }
 
-    override fun fork(): SpecialistAsr {
+    override fun fork(): SpecialistAsr = fork(buffered = false)
+
+    /** Already separated PCM has no draft reader. Vote as usual but open only the winning decoder. */
+    internal fun replayFork(): SpecialistAsr = fork(buffered = true)
+
+    private fun fork(buffered: Boolean): SpecialistAsr {
         check(prepared)
         models.acquire()
-        return SpecialistAsr(models).also { it.prepared = true; it.importRoute = importRoute }
+        return SpecialistAsr(models, buffered).also { it.prepared = true; it.importRoute = importRoute }
     }
 
     override fun startStream() {
@@ -88,17 +97,25 @@ class SpecialistAsr private constructor(private val models: SpecialistModels) : 
         if (importRoute != null) {
             route = importRoute
             hint = importRoute.takeUnless { it == SpeechRoute.REGIONAL }
+        } else probeLanguage()
+        if (buffered) return ""
+        val target = route
+        // A reader catching up can stop requesting previews mid-turn. Keep the existing regional
+        // cache contiguous until a real vote and a ready specialist can replace it.
+        if ((preview || decoding == SpeechRoute.REGIONAL) && waitingForSpecialist(target, worker)) {
+            return if (models.ready(SpeechRoute.REGIONAL)) preview(samples) else ""
         }
-        while (importRoute == null && voiced >= nextProbe) {
+        return if (target != decoding) replay(checkNotNull(target)) else decoder?.accept(samples).orEmpty()
+    }
+
+    private fun probeLanguage() {
+        while (voiced >= nextProbe) {
+            // Neither the regional route nor a veto on specialist refinement can be reversed this turn.
+            if (route == SpeechRoute.REGIONAL && conflicting) return
             val window = voice.copyOfRange(maxOf(0, nextProbe - WINDOW), nextProbe)
             vote(models.classify(window))
             nextProbe += STRIDE
         }
-        val target = route
-        if (preview && waitingForSpecialist(target, worker)) {
-            return if (models.ready(SpeechRoute.REGIONAL)) preview(samples) else ""
-        }
-        return if (target != decoding) replay(checkNotNull(target)) else decoder?.accept(samples).orEmpty()
     }
 
     // A warm multilingual hypothesis never counts as a vote. If the vote agrees, reuse its caches.
@@ -159,7 +176,21 @@ class SpecialistAsr private constructor(private val models: SpecialistModels) : 
         decoder = active
         decoding = target
         active.startStream()
-        return active.accept(pcm.copyOf(size))
+        if (!buffered) return active.accept(pcm.copyOf(size))
+        // The native accept call holds a lock shared with live drafts. Release it between VAD blocks
+        // rather than monopolizing recognition for an entire buffered turn (up to twelve seconds).
+        acceptInBlocks(active, pcm, size)
+        return ""
+    }
+
+    private suspend fun acceptInBlocks(active: StreamingAsrSlot, samples: FloatArray, count: Int) {
+        var offset = 0
+        while (offset < count) {
+            currentCoroutineContext().ensureActive()
+            val end = minOf(offset + VadSegmenter.CHUNK_SAMPLES, count)
+            active.accept(samples.copyOfRange(offset, end))
+            offset = end
+        }
     }
 
     internal fun voicedAudio() = voice.copyOf(voiced)
@@ -175,7 +206,7 @@ class SpecialistAsr private constructor(private val models: SpecialistModels) : 
         val fork = models.decoder(target)
         return try {
             fork.startStream()
-            fork.accept(audio)
+            acceptInBlocks(fork, audio, audio.size)
             fork.finishSegment()
         } finally {
             fork.close()

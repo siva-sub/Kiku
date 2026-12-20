@@ -15,8 +15,9 @@ object SpecialistModels {
         files: Map<String, File>, warn: (String) -> Unit, krokoAccepted: Boolean = false, amberNetEnabled: Boolean = true
     ): SelectiveVerifier =
         error(MESSAGE)
+    fun screening(files: Map<String, File>, warn: (String) -> Unit): OverlapReplay = error(MESSAGE)
     fun overlap(
         files: Map<String, File>, vad: SileroVad, retryNearMiss: Boolean = false,
-        fastModel: File? = null, warn: (String) -> Unit
+        fastModel: File? = null, qualityModel: File? = null, warn: (String) -> Unit
     ): OverlapReplay = error(MESSAGE)
 }

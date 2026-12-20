@@ -14,9 +14,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.kiku.app.audio.AudioVersion
+import com.kiku.app.audio.AudioVersions
 import com.kiku.app.controller.AppController
 import com.kiku.app.controller.AppSnapshot
 import com.kiku.app.controller.MeetingLanguage
+import com.kiku.app.controller.ModelRow
+import com.kiku.app.controller.ModelUiState
 import com.kiku.app.controller.ProviderSetting
 import com.kiku.app.fake.FakeAppController
 import com.kiku.app.fake.TestData
@@ -24,12 +28,15 @@ import com.kiku.app.ui.FixtureWindow
 import com.kiku.app.ui.formatDate
 import com.kiku.pipeline.gateway.ProviderClass
 import com.kiku.pipeline.gateway.Role
+import com.kiku.pipeline.model.KikuCatalogue
+import com.kiku.pipeline.model.VoxNexusDownload
 import com.kiku.pipeline.session.TranscriptVersion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class TranscriptVersionsUiTest {
@@ -39,6 +46,7 @@ class TranscriptVersionsUiTest {
     }
     private val document = TestData.document().copy(transcriptVersions = versions)
     private val runs = mutableListOf<MeetingLanguage?>()
+    private val audioRuns = mutableListOf<AudioVersion>()
 
     @Test fun restoreWithoutAudioReachesOldestVersionAndKeepsPersonalDraft() {
         val fake = FakeAppController(AppSnapshot(document = document, aiEnabled = false))
@@ -129,6 +137,22 @@ class TranscriptVersionsUiTest {
         compose.runOnIdle { assertEquals(listOf(MeetingLanguage.MANDARIN, null, MeetingLanguage.ENGLISH), runs) }
     }
 
+    @Test fun localRunCanOverridePlaybackWithoutChangingTheNextRun() {
+        showHistory(ProviderClass.ON_DEVICE, withCopies = true)
+        click("Run again from audio")
+        compose.onNodeWithText("Enhanced").assertIsSelected()
+        click("Original")
+        compose.onNodeWithText("Create version").performClick()
+        click("Run again from audio")
+        compose.onNodeWithText("Enhanced").assertIsSelected()
+        click("Cleaned")
+        compose.onNodeWithText("Create version").performClick()
+        click("Run again from audio")
+        compose.onNodeWithText("Create version").performClick()
+        compose.runOnIdle { assertEquals(listOf(AudioVersion.ORIGINAL, AudioVersion.CLEANED,
+            AudioVersion.ENHANCED), audioRuns) }
+    }
+
     @Test fun deepgramRequiresASeparateSharingDecision() = checkCloud(ProviderClass.DEEPGRAM, "Deepgram")
 
     @Test fun elevenLabsRequiresASeparateSharingDecision() = checkCloud(ProviderClass.ELEVENLABS, "ElevenLabs")
@@ -141,9 +165,11 @@ class TranscriptVersionsUiTest {
     }
 
     private fun checkCloud(provider: ProviderClass, name: String) {
-        showHistory(provider)
+        showHistory(provider, withCopies = true)
         compose.onNodeWithText(name, substring = true).assertExists()
         click("Run again from audio")
+        compose.onNodeWithText("Enhanced").assertDoesNotExist()
+        compose.onNodeWithText("Cleaned").assertDoesNotExist()
         compose.onNodeWithText("English only").assertDoesNotExist()
         compose.onNodeWithText("No voiceprints", substring = true).assertExists()
         compose.onNodeWithText("separate approval", substring = true).assertExists()
@@ -152,18 +178,24 @@ class TranscriptVersionsUiTest {
         click("Run again from audio")
         compose.onNodeWithText("Review sharing").performClick()
         compose.runOnIdle { assertEquals(listOf(null), runs) }
+        compose.runOnIdle { assertEquals(listOf(AudioVersion.ORIGINAL), audioRuns) }
     }
 
-    private fun showHistory(provider: ProviderClass) {
+    private fun showHistory(provider: ProviderClass, withCopies: Boolean = false) {
+        val copies = if (withCopies) AudioVersions(File("raw"), File("clean"), enhanced = File("enhanced")) else null
+        val routed = requireNotNull(KikuCatalogue.pack(VoxNexusDownload.PACK_ID))
         val state = AppSnapshot(
+            models = listOf(ModelRow(routed, ModelUiState.Installed(1L), installed = true)),
+            selectedModels = mapOf(routed.slot.name to routed.id),
             providers = listOf(ProviderSetting(Role.ASR, provider, model = "test-model", hasKey = true)),
             meetingLanguages = setOf(MeetingLanguage.ENGLISH)
         )
         compose.setContent {
             FixtureWindow {
                 TranscriptVersionsSheet(
-                    versions, state.transcriptRerun(audioAvailable = true),
-                    onRestore = { error("Unexpected restore") }, onRun = { runs += it }, onDismiss = {}
+                    versions, state.transcriptRerun(true, copies, AudioVersion.ENHANCED),
+                    onRestore = { error("Unexpected restore") },
+                    onRun = { language, audio -> runs += language; audioRuns += audio }, onDismiss = {}
                 )
             }
         }

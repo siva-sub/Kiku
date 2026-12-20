@@ -10,6 +10,7 @@ import com.kiku.core.Voiceprint
 import com.kiku.pipeline.asr.LiveSegment
 import com.kiku.pipeline.asr.SpeechSpan
 import com.kiku.pipeline.speaker.KnownSpeaker
+import com.kiku.pipeline.speaker.OwnerMatch
 import com.kiku.pipeline.speaker.SpeakerCluster
 import com.kiku.pipeline.speaker.SpeakerIdentifier
 import kotlinx.coroutines.test.runTest
@@ -22,6 +23,65 @@ import java.nio.ByteOrder
 
 class VoiceAttributionTest {
     private val offers = VoiceOffers()
+
+    @Test
+    fun `short or invalid separated turns do not consume room numbers or supply votes`() = runTest {
+        val id = SpeakerId("known")
+        val gallery = listOf(KnownSpeaker(SpeakerProfile(id, "Kim", NameSource.TYPED, enrolledSegments = 2,
+            createdAtMs = 0), Voiceprint(id, voice, 0.0, 2, "cam", 0)))
+        val voices = VoiceAttribution(matcher, null) { gallery }
+        val mic = segment(0).let { it.copy(span = it.span.copy(stream = Stream.ME), sourceIndex = 1) }
+        val short = mic.copy(span = mic.span.copy(voicedSamples = 8_000),
+            voicedAudio = requireNotNull(mic.voicedAudio).copyOf(8_000))
+        val invalid = mic.copy(span = mic.span.copy(voicedSamples = 32_000))
+        for (turn in listOf(short, invalid, short.copy(voiceMatchingBlocked = true))) {
+            val routed = requireNotNull(voices.routed(turn))
+            assertEquals(null, routed.owner)
+            assertEquals(SpeakerLabel.Unknown, routed.decision.label)
+            assertEquals(false, routed.decision.offerEligible)
+        }
+        assertEquals(0, embeddings)
+        val first = requireNotNull(voices.routed(mic)).decision
+        assertEquals(SpeakerLabel.Local(1), first.label)
+        val next = segment(1).let { it.copy(span = it.span.copy(stream = Stream.ME)) }
+        val confirmed = requireNotNull(voices.routed(next)).decision
+        assertEquals(SpeakerLabel.Named(id, "Kim"), confirmed.label)
+        assertEquals(mapOf("line0" to first.label), confirmed.earlier)
+    }
+
+    @Test
+    fun `withheld microphone evidence abstains instead of requesting a raw owner match`() = runTest {
+        val voices = VoiceAttribution(matcher, null) { error("gallery must not be read") }
+        val span = SpeechSpan("mic", Stream.ME, 0L, 48_000L, 48_000)
+        val classic = LiveSegment(span, "hello")
+        assertEquals(null, voices.routed(classic))
+        for (turn in listOf(classic.copy(voiceMatchingBlocked = true), classic.copy(anonymousPrimary = true))) {
+            val routed = requireNotNull(voices.routed(turn))
+            assertEquals(null, routed.owner)
+            assertEquals(SpeakerLabel.Unknown, routed.decision.label)
+            assertEquals(false, routed.decision.offerEligible)
+        }
+        assertEquals(0, embeddings)
+    }
+
+    @Test
+    fun `only an eligible isolated lane may match an enrolled owner even if blocked PCM is restored`() = runTest {
+        val id = SpeakerId("owner")
+        val owner = KnownSpeaker(SpeakerProfile(id, "Kim", NameSource.TYPED, enrolledSegments = 2,
+            createdAtMs = 0, isOwner = true), Voiceprint(id, voice, 0.0, 2, "cam", 0))
+        val voices = VoiceAttribution(matcher, null) { listOf(owner) }
+        val input = segment(0)
+        val mic = input.copy(span = input.span.copy(stream = Stream.ME), sourceIndex = 0)
+        val lane = requireNotNull(voices.routed(mic.copy(voiceMatchingBlocked = true)))
+        assertEquals(null, lane.owner)
+        assertEquals(SpeakerLabel.Local(1), lane.decision.label)
+        assertEquals(false, lane.decision.offerEligible)
+        assertEquals(0, embeddings)
+        val eligible = requireNotNull(voices.routed(mic))
+        assertEquals(OwnerMatch.Owner(1.0), eligible.owner?.match)
+        assertEquals(1, embeddings)
+    }
+
     @Test
     fun `dominant voice from interrupted speech never enters identification or enrollment`() = runTest {
         offers.begin("s")

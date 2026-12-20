@@ -25,7 +25,8 @@ internal fun KrokoChoice(snapshot: AppSnapshot, onChange: (Boolean) -> Unit) {
     var review by remember { mutableStateOf(false) }
     QuietToggleRow(
         label = "Refine English with Kroko XL",
-        detail = "Keep quick live text, then check English turns on this device. Speech recognition by Kroko.ai.",
+        detail = "VoxNexus handles live English. Banafo’s Kroko XL can check clear English turns " +
+            "afterward on this device. Speech recognition by Kroko.ai.",
         checked = snapshot.krokoEnabled,
         onCheckedChange = { if (it) review = true else onChange(false) },
         enabled = snapshot.liveSessionId == null, modifier = Modifier.testTag("kroko-choice")

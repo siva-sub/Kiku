@@ -9,7 +9,13 @@ import org.junit.Test
 class AskSessionSelectorTest {
     @Test fun bubbleUsesOnlyTheRecordingAndNeverAStaleDocumentOrImportedAudio() {
         val older = SessionDocument("older", "Old", emptyList(), null)
-        val live = AppSnapshot(liveSessionId = "live", document = older)
+        val live = AppSnapshot(liveSessionId = "live", document = older,
+            phase = com.kiku.core.SessionPhase.RECORDING)
+        assertNull(AskSessionSelector.fromLiveSurface(live.copy(speechQueued = true)))
+        listOf(com.kiku.core.SessionPhase.STOPPING, com.kiku.core.SessionPhase.SAVING,
+            com.kiku.core.SessionPhase.DONE).forEach {
+            assertNull(AskSessionSelector.fromLiveSurface(live.copy(phase = it)))
+        }
         assertEquals(AskTarget("live", true), AskSessionSelector.fromLiveSurface(live))
         assertNull(AskSessionSelector.fromLiveSurface(live.copy(importingAudio = true)))
         assertNull(AskSessionSelector.fromLiveSurface(live.copy(liveSessionId = null)))

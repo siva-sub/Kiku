@@ -16,8 +16,9 @@ internal object LibraryChatGrammar {
     const val MAX_ANSWER_CHARS = 200
     const val MAX_CITATIONS = 3
 
-    fun build(request: PreparedChatRequest): String {
-        val ids = request.excerpts.map { it.citationId }.distinct()
+    fun build(request: PreparedChatRequest): String = forIds(request.excerpts.map { it.citationId }.distinct())
+
+    internal fun forIds(ids: List<String>): String {
         require(ids.isNotEmpty()) { "a chat grammar needs the frozen evidence ids" }
         val citation = ids.joinToString(" | ", transform = ::quoted)
         val cites = buildString {

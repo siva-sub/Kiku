@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -32,9 +33,13 @@ class CaptureSettingsActionsTest {
         var stored: CaptureScope = CaptureScope.AllEligible,
         val uids: MutableMap<String, Int> = mutableMapOf("com.example.a" to 10_001)
     ) : CaptureScopeAccess {
+        var catalogReads = 0
         override fun load(): CaptureScope = stored
         override fun save(scope: CaptureScope) { stored = scope }
-        override fun catalog(): List<CaptureApp> = listOf(CaptureApp("com.example.a", "Example", 10_001))
+        override fun catalog(): List<CaptureApp> {
+            catalogReads++
+            return listOf(CaptureApp("com.example.a", "Example", 10_001))
+        }
         override fun resolve(): ScopeResolution =
             CaptureScopeResolver.resolve(stored, AppUidLookup { uids[it] })
     }
@@ -81,11 +86,12 @@ class CaptureSettingsActionsTest {
         scopes: MemoryScopes = MemoryScopes(),
         gateway: FakeGateway = FakeGateway(permissionRequiredFacts()),
         setup: ShizukuSetup = ShizukuSetup(gateway),
-        capture: MutableStateFlow<CaptureState> = MutableStateFlow(CaptureState())
+        capture: MutableStateFlow<CaptureState> = MutableStateFlow(CaptureState()),
+        availabilityOf: (CaptureTier) -> TierAvailability = { tier -> TierAvailability(tier, true, null) }
     ): Triple<CaptureSettingsActions, MemoryScopes, FakeGateway> {
         val actions = CaptureSettingsActions(
             scopes = scopes,
-            availabilityOf = { tier -> TierAvailability(tier, true, null) },
+            availabilityOf = availabilityOf,
             setup = setup,
             flowScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
             capture = capture,
@@ -93,6 +99,23 @@ class CaptureSettingsActionsTest {
             settingsIntentFactory = { null }
         )
         return Triple(actions, scopes, gateway)
+    }
+
+    @Test
+    fun `noise suppression and irreversible communication processing are independent opt ins`() {
+        val (actions, _, _) = actions()
+        assertFalse(actions.state.value.noiseSuppression)
+        assertFalse(actions.state.value.communicationEffects)
+        actions.setNoiseSuppression(true)
+        val prepared = actions.state.value
+        assertTrue(prepared.noiseSuppression)
+        assertFalse(prepared.communicationEffects)
+        actions.setCommunicationEffects(true)
+        actions.setNoiseSuppression(false)
+        actions.refresh()
+        assertFalse(actions.state.value.noiseSuppression)
+        assertTrue(actions.state.value.communicationEffects)
+        assertFalse(prepared.communicationEffects)
     }
 
     @Test
@@ -118,6 +141,41 @@ class CaptureSettingsActionsTest {
         assertTrue(actions.state.value.shizukuStatus is ShizukuStatus.PermissionRequired)
         assertEquals(CaptureTier.entries, actions.state.value.availability.map { it.tier })
         assertTrue(actions.state.value.availability.all { it.available })
+        actions.close()
+    }
+
+    @Test
+    fun `permission changes update both microphone tiers without scanning apps or requesting access`() {
+        var granted = false
+        val (actions, scopes, gateway) = actions { tier ->
+            when {
+                tier == CaptureTier.PRIVILEGED -> TierAvailability(tier, false, "Shizuku unavailable")
+                !granted -> TierAvailability(tier, false, "Microphone permission required")
+                else -> TierAvailability(tier, true, null)
+            }
+        }
+        actions.start()
+        val reads = scopes.catalogReads
+        assertTrue(actions.state.value.catalog.isNotEmpty())
+        val selected = CaptureScope.SelectedApps.of(listOf("com.example.a"))
+        actions.saveScope(selected)
+        assertFalse(actions.state.value.availability(CaptureTier.PLAYBACK).available)
+
+        granted = true
+        actions.refresh()
+        assertTrue(actions.state.value.availability(CaptureTier.MIC_ONLY).available)
+        assertTrue(actions.state.value.availability(CaptureTier.PLAYBACK).available)
+        assertFalse(actions.state.value.availability(CaptureTier.PRIVILEGED).available)
+
+        granted = false
+        actions.refresh()
+        assertFalse(actions.state.value.availability(CaptureTier.MIC_ONLY).available)
+        assertFalse(actions.state.value.availability(CaptureTier.PLAYBACK).available)
+        assertEquals(selected, actions.state.value.scope)
+        assertEquals(reads, scopes.catalogReads)
+        actions.refresh(includeCatalog = true)
+        assertEquals(reads + 1, scopes.catalogReads)
+        assertTrue(gateway.requested.isEmpty())
         actions.close()
     }
 

@@ -110,7 +110,8 @@ class SessionArchiveUiTest {
 
     @Test fun inPlaceEditsHaveNoSwipeOrActionsThatCanRemoveTheDocument() {
         show()
-        compose.onNodeWithTag("transcript-row-u1").performClick()
+        compose.onNodeWithTag("turn-actions-u1").performClick()
+        compose.onNodeWithTag("turn-action-edit").performClick()
         val draft = compose.onNodeWithTag("edit-turn-input")
         draft.performTextReplacement("Work in progress")
         header.assertDoesNotExist()

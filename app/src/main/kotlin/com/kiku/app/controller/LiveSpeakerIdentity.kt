@@ -113,6 +113,15 @@ internal fun reidentifyEarlier(
     }
 }
 
+/** Replay is a separate unedited version, but uses the same stream, chronology and exact-ID restrictions. */
+internal fun MutableMap<String, Utterance>.promoteReplayVotes(current: Utterance, vote: RoutedVoices.Decision) {
+    if (vote.label != current.speaker || vote.label !is SpeakerLabel.Named && vote.label != SpeakerLabel.You) return
+    for ((id, expected) in vote.earlier) {
+        val prior = get(id) ?: continue
+        if (prior.canPromote(current, expected)) put(id, prior.copy(speaker = current.speaker))
+    }
+}
+
 private fun Utterance.canPromote(current: Utterance, expected: SpeakerLabel): Boolean {
     if (sessionId != current.sessionId || stream != current.stream || endMs > current.startMs) return false
     if (source != UtteranceSource.ASR || droppedReason != null || hiddenByUser) return false

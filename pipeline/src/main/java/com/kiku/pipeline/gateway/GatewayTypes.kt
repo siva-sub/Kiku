@@ -3,6 +3,8 @@ package com.kiku.pipeline.gateway
 import com.kiku.core.SpeechCue
 import java.util.UUID
 
+internal fun String.validHeaderKey(): Boolean = length in 1..4096 && all { it in '!'..'~' }
+
 /** One bounded chat call. The gateway records the egress; the provider only sees this payload. */
 data class ChatPayload(
     val system: String,

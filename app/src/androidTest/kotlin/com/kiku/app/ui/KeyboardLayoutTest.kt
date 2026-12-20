@@ -15,8 +15,10 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,6 +27,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kiku.app.controller.AppSnapshot
@@ -45,7 +48,7 @@ import org.junit.runner.RunWith
 class KeyboardLayoutTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun show(live: Boolean = false, actualBars: Boolean = false) {
+    private fun show(live: Boolean = false, actualBars: Boolean = false, onInput: () -> Unit = {}) {
         val snapshot = AppSnapshot(
             setupComplete = true, consentAccepted = true,
             liveSessionId = if (live) "fixture" else null,
@@ -56,7 +59,7 @@ class KeyboardLayoutTest {
         )
         val controller = FakeAppController(snapshot).apply { installDocument(TestData.document()) }
         compose.setContent {
-            InterceptPlatformTextInput(interceptor = { _, _ -> awaitCancellation() }) {
+            InterceptPlatformTextInput(interceptor = { _, _ -> onInput(); awaitCancellation() }) {
                 KikuApp(controller, Modifier.testTag("input-fixture"))
             }
         }
@@ -148,11 +151,17 @@ class KeyboardLayoutTest {
         photo("session-find")
     }
 
-    @Test fun tapWordsEditInPlaceAndAdvanceWithoutADialogOrLosingContext() {
-        show()
+    @Test fun longPressEditsInPlaceAndAdvancesWithoutADialogOrLosingContext() {
+        var inputRequests = 0
+        show { inputRequests++ }
         compose.onNodeWithText("Sessions").performClick()
         node("session-row-${TestData.SESSION_ID}").performClick()
-        node("transcript-row-u1").performClick()
+        val words = compose.onNodeWithText("Let us start with the pricing deck.", useUnmergedTree = true)
+        val before = compose.runOnIdle { inputRequests }
+        words.performTouchInput { click() }
+        node("transcript-row-u1").assertIsSelected()
+        compose.runOnIdle { assertEquals(before, inputRequests) }
+        words.performTouchInput { longClick() }
         node("edit-turn-dialog").assertDoesNotExist()
         node("edit-turn-input").assertIsDisplayed().assertIsFocused()
         node("transcript-row-u2").assertIsDisplayed()
@@ -190,8 +199,10 @@ class KeyboardLayoutTest {
         val top = keyboard(0.45f)
         photo("chat-input")
         val density = node("chat-question").fetchSemanticsNode().layoutInfo.density.density
-        assertEquals(8f, (bounds("chat-send").top - bounds("chat-question").bottom) / density, 0.6f)
-        assertEquals(bounds("chat-question").right, bounds("chat-send").right, 1f)
+        assertTrue(bounds("chat-question").right <= bounds("chat-send").left)
+        assertTrue(bounds("chat-send").height >= 47f * density)
+        assertTrue(bounds("chat-question").top < bounds("chat-send").bottom)
+        assertTrue(bounds("chat-question").bottom > bounds("chat-send").top)
         assertEquals(tabs, bounds("tab-bar"))
         assertEquals(top, bounds("chat-screen").bottom, 1f)
         node("chat-question").performTextReplacement("A long question\n".repeat(20))

@@ -1,6 +1,7 @@
 package com.kiku.app.controller
 
 import com.kiku.ml.embedding.LlamaTextEmbedder
+import com.kiku.ml.text.LlamaTextGenerator
 import com.kiku.ml.text.SummaryChunk
 import com.kiku.ml.text.SystemSummarizer
 import com.kiku.ml.text.TextFailure
@@ -92,7 +93,7 @@ internal class LlamaEmbedderAdapter(
     override val modelId: String = pack.artifacts.single().deliverable.id
 
     override suspend fun embed(texts: List<String>): List<FloatArray?> = texts.map { text ->
-        runCatching { inner.embed(text) }.getOrElse { error ->
+        runCatching { boundedEmbedding(text, inner::embed) }.getOrElse { error ->
             if (error is CancellationException) throw error
             null
         }
@@ -123,13 +124,16 @@ internal class ManagedTextGenerator(
 
     override val providerId: String get() = inner.providerId
 
-    override suspend fun generate(request: GenerationRequest): GeneratedText {
+    override suspend fun generate(request: GenerationRequest): GeneratedText = generate(request, null)
+
+    /** Streaming must hold the same lease through the last native callback as an ordinary decode. */
+    suspend fun generate(request: GenerationRequest, onPartial: ((String) -> Unit)?): GeneratedText {
         synchronized(lock) {
             check(!retired) { "The text model was released for another action; try again" }
             active++
         }
         try {
-            return inner.generate(request)
+            return if (inner is LlamaTextGenerator) inner.generate(request, onPartial) else inner.generate(request)
         } finally {
             finishCall()
         }

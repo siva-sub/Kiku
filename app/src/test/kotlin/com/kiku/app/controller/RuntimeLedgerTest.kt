@@ -7,6 +7,17 @@ import org.junit.Test
 
 class RuntimeLedgerTest {
 
+    @Test fun `cold preflight does not refuse reclaimable memory or weaken actual admission`() {
+        val ledger = RuntimeLedger(4_000_000_000)
+        val demand = mapOf("asr" to 700_000_000L)
+        assertNull(ledger.admit("query", mapOf("qwen" to 1_000_000_000L)))
+        assertNull(ledger.coldReason(demand))
+        assertNotNull(ledger.admit("live", demand))
+        ledger.release("query")
+        assertNull(ledger.admit("live", demand))
+        assertNotNull(ledger.coldReason(mapOf("oversize" to 8_000_000_000L)))
+    }
+
     private val megabyte = 1_000_000L
 
     @Test

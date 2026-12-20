@@ -1,7 +1,5 @@
 package com.kiku.app.controller
 
-import com.kiku.core.Evidence
-import com.kiku.pipeline.query.Retriever
 import com.kiku.pipeline.retrieval.IndexReport
 import com.kiku.pipeline.retrieval.KnowledgeBase
 import com.kiku.pipeline.retrieval.KnowledgeDocument
@@ -36,12 +34,14 @@ internal class KnowledgeIndex(private val cache: KnowledgeCacheStore) : AutoClos
     suspend fun rebuild(
         documents: List<KnowledgeDocument>,
         newEmbedder: TextEmbedder?,
+        cachedOnly: Boolean = false,
+        snapshot: List<com.kiku.pipeline.retrieval.CachedDocument>? = null,
         onProgress: (KnowledgeIndexStatus) -> Unit = {}
     ): IndexReport = mutex.withLock {
         beginRebuild()
         try {
-            val fresh = KnowledgeBase(newEmbedder)
-            fresh.restoreCache(cache.load())
+            val fresh = KnowledgeBase(newEmbedder, cachedOnly = cachedOnly)
+            fresh.restoreCache(snapshot ?: cache.load())
             val context = currentCoroutineContext()
             val report = fresh.index(documents) { progress ->
                 context.ensureActive()
@@ -56,7 +56,7 @@ internal class KnowledgeIndex(private val cache: KnowledgeCacheStore) : AutoClos
                 }
             }
             // A full disk must not fail a retrieval that already succeeded; the next pass simply re-embeds.
-            runCatching { cache.save(fresh.cacheSnapshot()) }
+            if (!cachedOnly) runCatching { cache.save(fresh.cacheSnapshot()) }
             if (previous != null && previous !== newEmbedder) runCatching { previous.close() }
             report
         } finally {
@@ -68,7 +68,8 @@ internal class KnowledgeIndex(private val cache: KnowledgeCacheStore) : AutoClos
         query: String,
         limit: Int = 5,
         minScore: Double = 0.0,
-        sessionId: String? = null
+        sessionId: String? = null,
+        localTerms: String = query
     ): List<SearchHit> =
         mutex.withLock {
             val current = beginSearch() ?: return emptyList()
@@ -77,7 +78,9 @@ internal class KnowledgeIndex(private val cache: KnowledgeCacheStore) : AutoClos
                 if (sessionId != null) synchronized(state) {
                     (embedder as? SessionAwareTextEmbedder)?.useSession(sessionId)
                 }
-                val results = current.search(query, limit, minScore)
+                // Check the actual index under the lock, not a potentially stale provider setting.
+                val local = embedder == null || embedder is ReservedTextEmbedder
+                val results = current.search(if (local) localTerms else query, limit, minScore)
                 synchronized(state) { if (closed) emptyList() else results }
             } finally {
                 endWork()
@@ -85,9 +88,8 @@ internal class KnowledgeIndex(private val cache: KnowledgeCacheStore) : AutoClos
         }
 
     /** The narrow adapter the query engine uses. */
-    fun retriever(): Retriever = object : Retriever {
-        override suspend fun retrieve(query: String, limit: Int, minScore: Double): List<Evidence> =
-            search(query, if (limit > 0) limit else 5, minScore).map { it.chunk.toEvidence(it.score, query) }
+    fun retriever(): KnowledgeRetriever = KnowledgeRetriever.scored { query, localTerms, limit, minScore ->
+        search(query, if (limit > 0) limit else 5, minScore, localTerms = localTerms)
     }
 
     /** Retire the embedder; an in-flight search keeps it alive until its embedding call returns. */

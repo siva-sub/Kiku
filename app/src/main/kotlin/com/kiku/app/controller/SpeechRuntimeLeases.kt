@@ -18,17 +18,35 @@ internal class LiveRuntimes(
     private val leases: List<ModelPackLease>,
     private val reservation: ModelReservation,
     private val engines: List<AutoCloseable> = emptyList(),
-    private val cleanupDirs: List<File> = emptyList()
+    private val cleanupDirs: List<File> = emptyList(),
+    internal val router: com.kiku.pipeline.asr.SpecialistAsr? = null,
+    internal val screenVoices: Boolean = true
 ) : AutoCloseable {
     val routedPackId = leases.firstOrNull { it.pack.runtime == ModelRuntime.SHERPA_ROUTED_TRANSDUCER }?.pack?.id
 
     override fun close() {
         engines.asReversed().forEach { runCatching { it.close() } }
         cleanupDirs.forEach { dir -> runCatching { dir.deleteRecursively() } }
-        slots.asReversed().forEach { it.close() }
-        vads.forEach { it.close() }
-        leases.asReversed().forEach { it.close() }
-        reservation.close()
+        // A failed decoder teardown must not leak the remaining files or poison later admissions.
+        var failure: Throwable? = null
+        fun release(close: () -> Unit) {
+            runCatching(close).onFailure { if (failure == null) failure = it }
+        }
+        slots.asReversed().forEach { release(it::close) }
+        vads.forEach { release(it::close) }
+        leases.asReversed().forEach { release(it::close) }
+        release(reservation::close)
+        failure?.let { throw it }
+    }
+}
+
+/** Model verification suspends. Admission cannot be left ownerless on cancellation or a missing file. */
+internal suspend fun ModelReservation.verifiedLease(open: suspend () -> ModelPackLease?): ModelPackLease? {
+    var obtained = false
+    try {
+        return open()?.also { obtained = true }
+    } finally {
+        if (!obtained) close()
     }
 }
 
