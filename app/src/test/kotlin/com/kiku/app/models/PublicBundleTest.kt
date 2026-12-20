@@ -12,9 +12,11 @@ import com.kiku.app.ui.session.transcriptRerun
 import com.kiku.core.Licence
 import com.kiku.core.SlotName
 import com.kiku.ml.speech.SherpaStreamingAsr
+import com.kiku.pipeline.model.CataloguePack
 import com.kiku.pipeline.model.ChunkSink
 import com.kiku.pipeline.model.FetchOutcome
 import com.kiku.pipeline.model.KikuCatalogue
+import com.kiku.pipeline.model.ModelPack
 import com.kiku.pipeline.model.ModelPackLease
 import com.kiku.pipeline.model.ModelRuntime
 import com.kiku.pipeline.model.VoxNexusDownload
@@ -27,9 +29,9 @@ import org.junit.Test
 import java.io.File
 
 class PublicBundleTest {
-    private val entries = OfflineSpeech.packs(full = true, publicBundle = true)
-    private val packs = entries.map { it.pack }
-    private val live = packs.single { it.slot == SlotName.LIVE_ASR }
+    private val included: List<CataloguePack> = OfflineSpeech.packs(full = true, publicBundle = true)
+    private val packs: List<ModelPack> = included.map { it.pack }
+    private val live: ModelPack = packs.single { it.slot == SlotName.LIVE_ASR }
 
     @Test
     fun `public setup prepares one local default per included job with shared WeSpeaker weights`() {
@@ -44,7 +46,7 @@ class PublicBundleTest {
         )
         assertEquals(expected.size, packs.size)
         assertEquals(expected, packs.associate { it.slot to it.id })
-        assertTrue(entries.all { it.defaultForSlot })
+        assertTrue(included.all { it.defaultForSlot })
         val diarization = packs.single { it.slot == SlotName.DIARIZATION }
         val speaker = packs.single { it.slot == SlotName.SPEAKER_EMBEDDING }
         assertEquals(ModelRuntime.LITERT_WESPEAKER, diarization.runtime)
