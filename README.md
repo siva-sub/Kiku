@@ -1,51 +1,86 @@
-<p align="center"><img src="docs/images/kiku.png" width="100" alt="Kiku cat and speech bubble"></p>
-<h1 align="center">Kiku</h1>
-<p align="center"><strong>Record a meeting. Follow the conversation. Fix the transcript in place.</strong></p>
-<p align="center">Android 12+ · arm64 · English, Mandarin, Malay and Tamil</p>
-<p align="center"><a href="docs/BUILD.md">Build</a> · <a href="docs/GUIDE.md">User guide</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/BENCHMARKS.md">Benchmarks</a> · <a href="docs/MODELS.md">Model credits</a></p>
+<h1 align="center">Kiku for Android &nbsp;<img src="docs/images/kiku.png" alt="" width="36" align="absmiddle"></h1>
 
-Kiku is an offline-first Android meeting recorder. Follow live captions, tap a line to correct it, then replay just those words or drag the waveform to fix their timing. Your audio stays on your phone unless you choose to share it or approve online transcription.
+<p align="center">
+  <strong>Record and transcribe meetings on your phone, even offline.</strong><br>
+  Follow live captions, then tap a line to hear it again and fix the transcript.
+</p>
 
-| Live captions | Inline editing | Library | Notes |
-|:---:|:---:|:---:|:---:|
-| ![Overlap and a live draft](docs/images/live.png) | ![Waveform and timing handles](docs/images/transcript.png) | ![Meetings and filters](docs/images/sessions.png) | ![Personal notes and summary versions](docs/images/notes.png) |
+<p align="center">
+  <strong><a href="https://github.com/siva-sub/Kiku/releases/latest">Check for the Kiku APK</a></strong> ·
+  <a href="https://kiku.here/#how-it-works">Watch the film</a> ·
+  <a href="docs/GUIDE.md">User guide</a> ·
+  <a href="docs/MODELS.md">Model credits</a>
+</p>
 
-*Phone screenshots with fictional meetings. The editor image shows the transcript pane.*
+![Kiku on Android: two people speak at once, a waveform marks the words “The 40-seat tier is the floor”, and personal notes sit above summary versions.](docs/images/meeting.png)
 
-## What you can do
+<p align="center">
+  Fictional meetings · View full size:
+  <a href="docs/images/live.png">Live captions</a> ·
+  <a href="docs/images/transcript.png">Timing editor</a> ·
+  <a href="docs/images/notes.png">Notes</a> ·
+  <a href="docs/images/sessions.png">Sessions</a>
+</p>
 
-- Record or queue audio files. Search by speaker, date or tag and export audio, text or captions.
-- Review simultaneous voices on separate timelines. Correct a name once or across the meeting. Saving a voice profile requires permission.
-- Re-transcribe without losing an earlier version. Keep personal notes separate from optional summaries, titles, tags and answers with citations.
+**Android 12 or newer · arm64.** When an APK is available, open [Releases](https://github.com/siva-sub/Kiku/releases) on your phone and download the `.apk` under **Assets**. The source archives aren’t installers.
 
-## How speech becomes a transcript
+Open **Settings → Setup & providers** to check which models are ready. The GitHub installer includes local speech, voice matching, meeting notes and file search. You can use them without an API key.
 
-```mermaid
-flowchart LR
-    A[Mic or playback] --> B[Speech detection]
-    B --> C[Live multilingual draft]
-    B --> D[Language and overlap checks]
-    D --> E[Specialist recognition per voice]
-    E --> F[Speaker matching]
-    C -. provisional .-> G[Editable transcript]
-    F --> G
-```
+## “Can we start with fewer seats?”
 
-The first words can appear before language selection and speaker checks finish. Kiku replays the buffered audio for the final pass. If it cannot separate voices reliably, it marks mixed audio rather than inventing a speaker.
+At 0:05, you start answering Ana. Half a second later she speaks again. Kiku shows both voices on one timeline. If it can’t separate them reliably, it marks the passage **Mixed audio**. Replay it before quoting anyone.
 
-## Get started
+### Record the room and your phone
 
-With JDK 21 and Android SDK 36 on Linux, set `ANDROID_HOME` and run:
+Get everyone’s permission first. In **Now**, choose the meeting languages or use **Auto** for English, Mandarin, Malay and Tamil.
 
-```sh
-./scripts/fetch-sherpa.sh
-./gradlew :app:assembleDebug
-```
+**Microphone + playback** keeps the mic and eligible app audio separate. Approve Android’s screen capture prompt for this meeting. Kiku saves no video. Check both meters: calls and protected media can block playback capture. A laptop speaker reaches Kiku only through the mic.
 
-This builds the app **without bundled weights**. Choose compatible models in Settings, or [build a private offline edition](docs/BUILD.md#offline-editions) from licensed files. No API key is required for local use.
+Under **Speaker profiles**, enrol your voice to help Kiku distinguish you from others near the mic. Correct a label for one turn or the whole meeting. Before saving someone else’s voice, listen to the sample and get their permission. Kiku encrypts voiceprints and matches them on the phone. A match can be wrong.
 
-## Thanks
+### Look up the minimum order
 
-Kiku builds on sherpa-onnx, ONNX Runtime, llama.cpp and the work of the VoxNexus, Scicom, Silero, SpeechBrain, CAM++, DiariZen, FunASR, Qwen and Gemma teams, among others. See the [full credits and model terms](docs/MODELS.md).
+Turn on **AI features** and add a folder of Markdown or plain text files under **Files & folders → Knowledge base**. Live assistance can check questions, claims and decisions against recent speech and those files. Ana’s question could bring up the 40-seat minimum in a pricing sheet.
 
-[AGPL-3.0 source](LICENSE) · [Contributing](CONTRIBUTING.md) · [Privacy and security](SECURITY.md)
+If no prompt appears, tap **Ask** and type *What’s the smallest order in the pricing sheet?* Kiku still needs evidence to answer.
+
+## Check a line before you share it
+
+Use **Stop & save**, or confirm **Discard** to move the recording to Trash. You can also import audio files and queue them for transcription.
+
+Find the meeting by speaker, date or tag in **Sessions**. Tap a line, open **Timing** and drag a waveform handle. **Selection** plays just those words. **Context** includes what came before and after. Timing edits leave the recording intact. Run transcription again and you can still restore earlier versions.
+
+Write in **My notes** alongside the transcript. Kiku keeps your words separate from generated summaries. In **Chat**, select the meetings to search, ask *Who agreed to send the comparison?* and follow the citation back to the conversation. Export the recording, meeting Markdown or captions when you’re ready to share.
+
+## What leaves the phone?
+
+Kiku defaults to on-device processing. You choose speech recognition, live assistance, notes and Chat separately.
+
+For example, keep speech on the phone. For live assistance, choose the OpenAI-compatible cloud option, tap **Use DeepSeek settings** and enter your API key. Approving this for one meeting lets DeepSeek help with live prompts and **Ask** without receiving the recording.
+
+| Optional service | What you approve |
+| --- | --- |
+| **Deepgram** (Nova-3 by default) or **ElevenLabs** (Scribe) | Approve sending audio for each meeting or file you want transcribed. You can request anonymous speaker labels. |
+| **DeepSeek** or another OpenAI-compatible provider | Live prompts can automatically send recent transcript text, names, sound cues, questions, meeting context and matching excerpts with filenames. Notes can send transcript excerpts, names, sound cues and the template, but not **My notes**. Chat uses your question, recent chat and excerpts from selected meetings, including any sound cues. |
+| **Voyage AI** | Send new or changed passages for one indexing pass. Live queries need separate permission for each meeting. Optional reranking sends the query and matching excerpts. |
+| **Web search** | Allow Context.dev or DeepSeek Search to receive short spoken or typed queries for this meeting. They can include other people’s words. |
+
+Check [privacy and security](SECURITY.md) and your provider’s retention terms and fees. A server on your own network still receives data from your phone.
+
+## Why Kiku?
+
+In Japanese, **聞く** (*kiku*) means “to listen” or “to hear”. Siva built [NekoSpeak](https://nekospeak.com/) to read text aloud offline on Android. Kiku goes the other way. Inspired by [OpenOats](https://github.com/yazinsai/OpenOats) on the Mac, he wanted a notebook on his phone where he could check a word against the recording without sending the meeting to a server.
+
+## Models and credits
+
+Kiku’s [native Android speech pipeline](docs/ARCHITECTURE.md) can show a draft while it checks language and speaker changes against the same audio. Even a final line can be wrong. In one [test with two synthetic voices](docs/BENCHMARKS.md), “launch” became “lunch.”
+
+For the [Kiku ASR teacher on Hugging Face](https://huggingface.co/sivasub987/kiku-asr-teacher-175m), Siva fine-tuned a 175-million-parameter X-ASR Zipformer on a server. It produced transcripts to help train a smaller speech recogniser. A separate Android experiment tested a converted copy on public audio clips. The app doesn’t use the teacher for live captions.
+
+The Android release uses Scicom for live and final speech recognition, Silero for speech detection, pyannote and WeSpeaker for speaker labels, Qwen for notes, and EmbeddingGemma for search. Thanks to soniqo, Unsloth and prithivMLmods for the mobile conversions. Kiku runs them with sherpa-onnx, ONNX Runtime, LiteRT and llama.cpp.
+
+**[Full model credits, conversions and licences](docs/MODELS.md)** · Model weights have their own terms. Some require approval or restrict commercial use.
+
+---
+
+[Build from source](docs/BUILD.md) · [Contribute](CONTRIBUTING.md) · [AGPL-3.0 source licence](LICENSE)
