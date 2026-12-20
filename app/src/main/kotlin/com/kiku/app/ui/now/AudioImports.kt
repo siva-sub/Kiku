@@ -28,6 +28,7 @@ import com.kiku.app.AUDIO_IMPORT_LIMIT
 import com.kiku.app.controller.AppController
 import com.kiku.app.controller.AppSnapshot
 import com.kiku.app.controller.MeetingLanguage
+import com.kiku.app.controller.meetingSpeechOptions
 import com.kiku.app.ui.KikuTheme
 import com.kiku.app.ui.components.QuietPrimaryButton
 import com.kiku.app.ui.components.QuietSecondaryButton
@@ -125,6 +126,7 @@ private fun ConfirmAudio(
     var menu by remember { mutableStateOf(false) }
     val target = current.providers.firstOrNull { it.role == Role.ASR }?.providerClass ?: ProviderClass.ON_DEVICE
     val local = target == ProviderClass.ON_DEVICE
+    val canChooseLanguage = local && meetingSpeechOptions(current) != null
     val selected = if (current.importingAudio) current.importLanguage else language
     val label = selected?.label?.let { "$it only" } ?: "Auto · mixed languages"
     AlertDialog(
@@ -139,7 +141,7 @@ private fun ConfirmAudio(
                 Text(
                     "Imports can continue in the background. Keep the originals accessible until they finish. " +
                     "Only import recordings you have permission to use.")
-                if (!local) return@Column
+                if (!canChooseLanguage) return@Column
                 if (current.importingAudio) Text("Queue language: $label") else Box {
                     TextButton(onClick = { menu = true }) { Text("Language: $label ▾") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -158,7 +160,7 @@ private fun ConfirmAudio(
         confirmButton = {
             if (local || target.speechEndpoint != null) {
                 QuietPrimaryButton(if (current.importingAudio) "Add to queue" else "Import",
-                    { onConfirm(selected.takeIf { local }) })
+                    { onConfirm(selected.takeIf { canChooseLanguage }) })
             }
         },
         dismissButton = { QuietSecondaryButton("Cancel", dismiss) }

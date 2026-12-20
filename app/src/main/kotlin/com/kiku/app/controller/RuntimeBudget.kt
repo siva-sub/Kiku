@@ -10,7 +10,7 @@ import com.kiku.pipeline.model.ModelPack
 import com.kiku.pipeline.model.ModelRuntime
 
 /** What is holding a pack resident. The owner is recorded so a leak has a name in diagnostics. */
-internal enum class ModelOwner { LIVE, FINAL, NOTES, QUERY, EMBEDDING, ENROLMENT, DICTATION, IMPORT, PLAYBACK }
+internal enum class ModelOwner { LIVE, FINAL, NOTES, QUERY, EMBEDDING, ENROLMENT, DICTATION, IMPORT, PLAYBACK, CLEANUP }
 
 internal sealed interface RuntimeAdmission {
     data class Granted(val reservation: ModelReservation) : RuntimeAdmission
@@ -78,6 +78,17 @@ internal object RuntimeBudget {
         else RuntimeAdmission.Granted(ModelReservation(ModelOwner.PLAYBACK, emptyList()) { active.release(key) })
     }
 
+    /** Reserve all verified specialist files as one unit against the same resident ledger. */
+    fun specialist(env: AppEnvironment, bytes: Long, owner: ModelOwner = ModelOwner.CLEANUP): RuntimeAdmission =
+        synchronized(lock) {
+            require(bytes > 0)
+            val key = "specialist:${++sequence}"
+            val active = ledger(env)
+            val reason = active.admit(key, mapOf(key to bytes))
+            if (reason != null) RuntimeAdmission.Refused(reason)
+            else RuntimeAdmission.Granted(ModelReservation(owner, emptyList()) { active.release(key) })
+        }
+
     /** Reserve [packs] only when the sum of every resident pack still fits. */
     fun admit(
         env: AppEnvironment,
@@ -113,6 +124,10 @@ internal object RuntimeBudget {
         packs.forEach { demand[it.id] = it.residentBytes }
         if (live) livePacks(env).forEach { demand.putIfAbsent(it.id, it.residentBytes) }
         ledger(env).reason(demand)
+    }
+
+    fun coldSpeechReason(env: AppEnvironment): String? = synchronized(lock) {
+        ledger(env).coldReason(livePacks(env).associate { it.id to it.residentBytes })
     }
 
     fun residentBytes(env: AppEnvironment): Long = synchronized(lock) { ledger(env).residentBytes() }

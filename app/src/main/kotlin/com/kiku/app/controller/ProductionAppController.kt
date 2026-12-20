@@ -3,6 +3,7 @@ package com.kiku.app.controller
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.kiku.app.audio.AudioVersion
 import com.kiku.app.controller.chat.LibraryChatActions
 import com.kiku.core.CaptureScope
 import com.kiku.core.CaptureTier
@@ -34,6 +35,7 @@ class ProductionAppController(context: Context) : AppController, PendingEditsFlu
     }
     private val providers = ProviderActions(env)
     private val assistance = IntelligenceActions(env, sessions, providers)
+    override val transcriptCleanup: TranscriptCleanupActions = OfflineCleanupActions(env, sessions, assistance.texts)
     private val modelChecks = ModelRuntimeActions(env) { action -> assistance.texts.withDiagnosticSlot(action) }
     private val captureSettings = CaptureSettingsActions(env)
     private val chat = LibraryChatActions(env, providers, assistance.texts)
@@ -42,7 +44,6 @@ class ProductionAppController(context: Context) : AppController, PendingEditsFlu
     private val recording = RecordingActions(env, sessions, providers, assistance, captureSettings)
     private val speakers = SpeakerActions(env, sessions, assistance::identityChanged)
     private val optionalEngines = OptionalEngineSelection(context.applicationContext)
-
     init {
         com.kiku.app.recognition.RecognitionEngines.install { options -> RecognitionRuntime(env, options) }
         env.work("model-catalogue") {
@@ -63,7 +64,7 @@ class ProductionAppController(context: Context) : AppController, PendingEditsFlu
     override fun refresh() {
         sessions.refresh()
         if (state.value.aiEnabled) chat.refresh()
-        captureSettings.refresh()
+        captureSettings.refresh(includeCatalog = true)
         env.work("refresh-models") { env.models.refresh(); providers.refresh() }
     }
     override fun acknowledgeRecordingConsent() {
@@ -80,9 +81,9 @@ class ProductionAppController(context: Context) : AppController, PendingEditsFlu
         env.update { it.copy(setupComplete = true) }
     }
     override suspend fun findInLibrary(request: LibraryQuery) = chat.search.find(request)
-    override suspend fun checkTurnAudio(
-        sessionId: String, id: String?, start: Long, end: Long, expression: Boolean
-    ) = env.checkClip(sessionId, id, start, end, expression)
+    override suspend fun runAudioProcessing(action: suspend () -> Unit) = env.withModelStage(ModelStage.AUDIO, action)
+    override suspend fun checkTurnAudio(sessionId: String, id: String?, start: Long, end: Long, expression: Boolean) =
+        env.checkClip(sessionId, id, start, end, expression)
     override fun newChat() { chat.newConversation() }
     override fun openChat(id: String) { chat.openConversation(id) }
     override fun setChatScope(scope: ChatScope) { chat.setScope(scope) }
@@ -106,12 +107,16 @@ class ProductionAppController(context: Context) : AppController, PendingEditsFlu
     override fun consumeAudioSeek(ticket: Long) {
         env.update { if (it.audioSeek?.ticket == ticket) it.copy(audioSeek = null) else it }
     }
-    override fun chooseCaptureScope(scope: CaptureScope) {
-        if (RuntimeBudget.anyCaptureActive(env)) {
-            env.update { it.copy(error = "Change audio apps after recording stops") }
-        } else captureSettings.saveScope(scope)
+    override fun chooseCaptureScope(scope: CaptureScope) = editCapture { captureSettings.saveScope(scope) }
+    override fun setNoiseSuppression(enabled: Boolean) = editCapture { captureSettings.setNoiseSuppression(enabled) }
+    override fun setCommunicationEffects(enabled: Boolean) =
+        editCapture { captureSettings.setCommunicationEffects(enabled) }
+    private fun editCapture(change: () -> Unit) {
+        if (RuntimeBudget.anyCaptureActive(env) || pendingCaptureTier != null) {
+            env.update { it.copy(error = "Change audio settings after recording stops") }
+        } else change()
     }
-    override fun refreshCaptureSettings() { captureSettings.refresh() }
+    override fun refreshCaptureSettings(includeCatalog: Boolean) = captureSettings.refresh(includeCatalog)
     override fun requestShizukuAccess() { captureSettings.requestAccess() }
     override fun openShizukuManager() { navigator.external(captureSettings.managerIntent()) }
     override fun setFloatingControlsEnabled(enabled: Boolean) { overlay.setFloatingControlsEnabled(enabled) }
@@ -119,19 +124,44 @@ class ProductionAppController(context: Context) : AppController, PendingEditsFlu
     override fun requestOverlayAccess() { navigator.external(overlay.overlayAccessIntent()) }
     override fun setAppVisible(visible: Boolean) {
         overlay.setAppVisible(visible)
-        if (visible) captureSettings.refresh()
+        if (visible) captureSettings.refresh(includeCatalog = true)
     }
     override fun chooseCaptureTier(tier: CaptureTier) {
-        if (RuntimeBudget.anyCaptureActive(env)) {
-            env.update { it.copy(error = "Change the capture source after stopping this recording") }
-            return
+        if (RuntimeBudget.anyCaptureActive(env) || pendingCaptureTier != null) {
+            return env.update { it.copy(error = "Change the capture source after stopping this recording") }
         }
         env.preferences.edit().putString("capture-tier", tier.name).apply()
-        env.update { it.copy(captureTier = tier) }
+        env.update { it.copy(captureTier = tier, roomRecovery = false) }
     }
     override fun chooseMeetingLanguages(languages: Set<MeetingLanguage>, amberNetEnabled: Boolean?) =
         env.chooseMeetingLanguages(languages, amberNetEnabled)
     override fun setFastOverlap(enabled: Boolean) = env.setFastOverlap(enabled)
+    override fun setOverlapEnabled(enabled: Boolean) = editCapture {
+        env.preferences.edit().putBoolean(OVERLAP_ENABLED, enabled).apply()
+        env.update { it.copy(overlapEnabled = enabled) }
+    }
+    override fun setRoomRecovery(enabled: Boolean) = editCapture {
+        env.update { it.copy(roomRecovery = enabled) }
+    }
+    override fun setRecordOnly(enabled: Boolean) = editCapture {
+        env.preferences.edit().putBoolean(RECORD_ONLY, enabled).apply()
+        env.update { it.copy(recordOnly = enabled) }
+        if (enabled) {
+            assistance.yieldAutoNotes()
+            env.work("release-warm-speech") { env.speechStandby.discardUnless(null) }
+        }
+    }
+    override fun setAutoNotes(enabled: Boolean) {
+        env.preferences.edit().putBoolean(AUTO_NOTES, enabled).apply()
+        env.update { it.copy(autoNotes = enabled) }
+        if (!enabled) assistance.yieldAutoNotes()
+    }
+    override fun setWebSearch(id: String, provider: com.kiku.pipeline.gateway.SearchProvider?) =
+        providers.web.set(id, provider)
+    override fun queueCurrentSpeech() = recording.queueSpeech()
+    override fun processQueuedSpeech(id: String) = recording.processQueued(id)
+    override fun removeQueuedSpeech(id: String) = recording.removeQueued(id)
+    override val pendingCaptureId: String? get() = recording.pendingId
     override fun setThinkingLevel(role: Role, level: ThinkingLevel) = env.chooseThinking(role, level)
     override fun sendWithThinking(question: String, thinking: ThinkingLevel?) {
         if (state.value.aiEnabled) chat.send(question, thinking)
@@ -153,6 +183,10 @@ class ProductionAppController(context: Context) : AppController, PendingEditsFlu
     override fun setAiEnabled(enabled: Boolean) {
         if (enabled == state.value.aiEnabled) return
         env.preferences.edit().putBoolean(AI_PREFERENCE, enabled).apply()
+        if (!enabled) {
+            state.value.liveSessionId?.let { env.gateway.revokeSearch(it) }
+            assistance.revokeVoyage()
+        }
         env.update { it.withAssistance(enabled) }
         if (enabled) {
             chat.refresh()
@@ -169,19 +203,17 @@ class ProductionAppController(context: Context) : AppController, PendingEditsFlu
         }
     }
     override fun warmLiveSpeech() { env.warmSpeech() }
-    override fun prepareStart() {
-        if (state.value.modelChecks.runningPackId != null) {
-            env.update { it.copy(error = "Finish the model check before recording") }
-            return
-        }
+    override val pendingCaptureTier: CaptureTier? get() = recording.pendingTier
+    override fun prepareStart(personalMic: Boolean) {
+        if (state.value.modelChecks.runningPackId != null) return env.update {
+            it.copy(error = "Finish the model check before recording") }
         warmLiveSpeech()
-        recording.prepare()
+        recording.prepare(personalMic)
     }
-    override fun commitStart(resultCode: Int, projectionData: Intent?) {
-        if (state.value.modelChecks.runningPackId == null) recording.commit(resultCode, projectionData)
-    }
+    override fun commitStart(resultCode: Int, projectionData: Intent?) = recording.commit(resultCode, projectionData)
     override fun cancelStart() { recording.cancel() }
     override fun stop() { if (!speakers.cancelEnrolment()) recording.stop() }
+    override fun discardRecording(sessionId: String) = recording.discard(sessionId)
     override fun pauseResume() { recording.pauseResume() }
     override fun toggleMute() { env.capture.setMuted(!env.capture.state.value.muted) }
     override fun openSession(id: String) { sessions.open(id) }
@@ -263,39 +295,13 @@ class ProductionAppController(context: Context) : AppController, PendingEditsFlu
         refreshOptionalEngines()
     }
 
-    override fun downloadOptionalEngine(id: String) {
-        if (!com.kiku.ml.optional.OptionalEngines.available()) return
-        env.update {
-            it.copy(
-                status = "Downloading ${optionalEngines.label(id)}",
-                optionalEngines = optionalEngines.rows(busy = id)
-            )
-        }
-        optionalEngines.download(
-            id,
-            onProgress = { fraction ->
-                env.update {
-                    it.copy(
-                        status = "Downloading ${optionalEngines.label(id)}: ${(fraction * 100).toInt()}%"
-                    )
-                }
-            }
-        ) { failure ->
-            optionalEngines.close()
-            env.update {
-                it.copy(
-                    status = "Ready",
-                    error = failure?.let { error -> "Download failed: ${error.message ?: error::class.simpleName}" },
-                    optionalEngines = optionalEngines.rows()
-                )
-            }
-        }
-    }
+    override fun downloadOptionalEngine(id: String) = env.downloadEngine(optionalEngines, id)
 
     override fun importAudio(uri: Uri) { recording.importAudio(listOf(uri)) }
     override fun importAudioFiles(uris: List<Uri>) { recording.importAudio(uris) }
     override fun importAudioFiles(uris: List<Uri>, language: MeetingLanguage?) { recording.importAudio(uris, language) }
-    override fun rerunTranscript(sessionId: String, language: MeetingLanguage?) { recording.replay(sessionId, language) }
+    override fun rerunTranscript(sessionId: String, language: MeetingLanguage?, audio: AudioVersion?) =
+        recording.replay(sessionId, language, audio)
     override fun restoreTranscript(sessionId: String, versionId: String) { meetings.restoreTranscript(sessionId, versionId) }
     override fun importMeeting(uri: Uri) { sessions.importMeeting(uri) }
     override fun exportSession(sessionId: String) { sessions.export(sessionId) }
@@ -311,16 +317,14 @@ class ProductionAppController(context: Context) : AppController, PendingEditsFlu
         }
     }
     override fun chooseKnowledgeFolder(uri: Uri) { if (state.value.aiEnabled) assistance.chooseKnowledgeFolder(uri) }
+    override fun refreshKnowledge() = assistance.refreshKnowledge()
+    override fun indexWithVoyage(key: String?) = assistance.indexWithVoyage(key)
+    override fun setVoyage(id: String, key: String?, rerank: Boolean) = assistance.setVoyage(id, key, rerank)
     override fun ask(question: String) { if (state.value.aiEnabled) assistance.ask(question) }
     override fun markSuggestionsRead(latestId: String) { overlay.markSuggestionsRead(latestId) }
-    override fun feedback(suggestionId: String, feedback: SuggestionFeedback) {
+    override fun feedback(suggestionId: String, feedback: SuggestionFeedback) =
         assistance.feedback(suggestionId, feedback)
-    }
-    override fun setVerbosity(verbosity: Verbosity) {
-        env.preferences.edit().putString("verbosity", verbosity.name).apply()
-        env.update { it.copy(verbosity = verbosity) }
-        assistance.setVerbosity(verbosity)
-    }
+    override fun setVerbosity(verbosity: Verbosity) = assistance.setVerbosity(verbosity)
     override fun setSilenceTimeout(seconds: Int) {
         require(seconds == QUICK_LOCAL_PAUSE || seconds in 0..120)
         env.preferences.edit().putInt("silence-timeout", seconds).apply()
@@ -369,17 +373,13 @@ class ProductionAppController(context: Context) : AppController, PendingEditsFlu
     ) {
         meetings.retimeTurn(sessionId, utteranceId, startMs, endMs, corrected)
     }
-    override fun removeTranscriptTurn(sessionId: String, utteranceId: String) {
-        meetings.removeTurn(sessionId, utteranceId)
+    override fun removeTranscriptTurns(sessionId: String, ids: Set<String>) {
+        meetings.removeTurns(sessionId, ids.toSet())
     }
     override fun undoMeetingEdit(sessionId: String) { meetings.undo(sessionId) }
     override fun redoMeetingEdit(sessionId: String) { meetings.redo(sessionId) }
-    override fun restoreTrashedSession(sessionId: String) {
-        meetings.restore(sessionId)
-    }
-    override fun permanentlyDeleteSession(sessionId: String) {
-        meetings.deletePermanently(sessionId)
-    }
+    override fun restoreTrashedSession(sessionId: String) { meetings.restore(sessionId) }
+    override fun permanentlyDeleteSession(sessionId: String) { meetings.deletePermanently(sessionId) }
     override fun mergeMeetingParticipants(sessionId: String, sourceParticipantId: String, targetParticipantId: String) {
         meetings.merge(sessionId, sourceParticipantId, targetParticipantId)
     }

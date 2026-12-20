@@ -190,6 +190,52 @@ class MeetingEditorTest {
     }
 
     @Test
+    fun `one saved selection hides only its turns after final ASR and one undo restores them all`() {
+        val (store, editor) = seeded(line("u1", "live"), line("u2", "keep", startMs = 2_000))
+        val manual = editor.appendManualUtterance("s1", "typed", 3_000, 3_500)
+        assertTrue(editor.editTranscript("s1", "u1", "reader correction"))
+        val before = store.events("s1")
+        assertTrue(editor.hideUtterances("s1", setOf(manual.id, "u1")))
+        assertEquals(before, store.events("s1").dropLast(1))
+        val rendered = MeetingFile.parse(requireNotNull(store.fileFor("s1")).readText())
+        assertEquals(listOf("keep cleaned"), rendered.transcript.map { it.text })
+        assertTrue(store.append(SessionEvent.Heard(line("u1", "final"))))
+
+        assertEquals(listOf("u2"), store.transcript("s1").map { it.id })
+        val audit = store.transcript("s1", includeHidden = true)
+        assertEquals(listOf("u1", manual.id), audit.filter { it.hiddenByUser }.map { it.id })
+        assertEquals("final", audit.first().text)
+        assertEquals("reader correction", audit.first().displayText)
+        assertTrue(editor.undo("s1"))
+        assertEquals(audit.map { it.copy(hiddenByUser = false) }, store.transcript("s1"))
+        assertTrue(editor.redo("s1"))
+        assertEquals(listOf("u2"), store.transcript("s1").map { it.id })
+    }
+
+    @Test
+    fun `an empty or partly unavailable selection cannot remove any turns or consume redo`() {
+        val (store, editor) = seeded(line("u1", "keep"), line("u2", "hidden"),
+            line("u3", "dropped").copy(droppedReason = "echo"))
+        val foreign = line("other", "other meeting", sessionId = "s2")
+        store.writeMeeting(meta.copy(id = "s2"), "Other", null, listOf(foreign))
+        assertTrue(store.append(SessionEvent.Heard(foreign)))
+        assertTrue(editor.hideUtterance("s1", "u2"))
+        assertTrue(editor.editTranscript("s1", "u1", "correction"))
+        assertTrue(editor.undo("s1"))
+        val journal = store.jsonl("s1").readText()
+        val meeting = requireNotNull(store.fileFor("s1")).readText()
+
+        assertFalse(editor.hideUtterances("s1", emptySet()))
+        for (unavailable in listOf("", "u2", "u3", "missing", foreign.id)) {
+            assertFalse(editor.hideUtterances("s1", setOf("u1", unavailable)))
+        }
+        assertEquals(journal, store.jsonl("s1").readText())
+        assertEquals(meeting, requireNotNull(store.fileFor("s1")).readText())
+        assertEquals(listOf(foreign), store.transcript("s2"))
+        assertTrue(editor.redo("s1"))
+    }
+
+    @Test
     fun `a new edit clears the redo stack`() {
         val (store, editor) = seeded(line("u1", "raw"))
         val ana = editor.addParticipant("s1", "Ana")

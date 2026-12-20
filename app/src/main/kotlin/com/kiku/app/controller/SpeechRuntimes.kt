@@ -1,5 +1,6 @@
 package com.kiku.app.controller
 
+import com.kiku.app.models.OfflineSpeech
 import com.kiku.core.SlotName
 import com.kiku.core.Stream
 import com.kiku.ml.speech.SherpaOfflineAsr
@@ -44,7 +45,7 @@ internal class SpeechRuntimes(private val env: AppEnvironment, private val provi
             if (row?.installed != true) return missingSpeechPack(pack.displayName)
             if (row.fitReason != null) return row.fitReason
         }
-        return RuntimeBudget.reason(env, RuntimeBudget.livePacks(env), live = false)
+        return RuntimeBudget.coldSpeechReason(env)
     }
 
     @Suppress("CyclomaticComplexMethod", "NestedBlockDepth") // one setup path across provider families
@@ -82,12 +83,21 @@ internal class SpeechRuntimes(private val env: AppEnvironment, private val provi
                     val lease = env.models.lease(pack.id) ?: error("Live ASR files are not installed")
                     leases += lease
                     if (pack.runtime == ModelRuntime.SHERPA_ROUTED_TRANSDUCER) {
-                        val trackVad = SileroVad.fromPack(vadLease.files)
-                        vads += trackVad
-                        trackVad.prepare({ status(it) }, {})
                         retry = env.regionalFinals(reservation, leases, slots, ::status)
-                        overlap = SpecialistModels.overlap(lease.files, trackVad, retry?.verifier != null,
-                            fastModel = settings.fastSeparator(lease.files), warn = ::status)
+                        overlap = when {
+                            !settings.overlapEnabled && !env.needsVoiceScreen() -> OverlapReplay.withoutSeparation()
+                            !settings.overlapEnabled -> SpecialistModels.screening(lease.files, ::status)
+                            else -> {
+                                val trackVad = SileroVad.fromPack(vadLease.files)
+                                vads += trackVad
+                                trackVad.prepare({ status(it) }, {})
+                                val compact = settings.fastSeparator(lease.files)
+                                SpecialistModels.overlap(lease.files, trackVad, retry?.verifier != null,
+                                    fastModel = compact,
+                                    qualityModel = QualityOverlap.open(env.context, compact, ::status),
+                                    warn = ::status)
+                            }
+                        }
                     }
                     env.speechStandby.claim(pack.id)?.use { it.forkFor(lease) } ?: deviceAsr(lease)
                 }
@@ -110,25 +120,23 @@ internal class SpeechRuntimes(private val env: AppEnvironment, private val provi
                 val (stream, source) = entry
                 val slot = if (index == 0) root else when (root) {
                     is SherpaStreamingCtcAsr -> root.fork().also { slots += it }
-                    is SherpaStreamingAsr -> root.fork().also { slots += it }
-                    is com.kiku.pipeline.asr.StreamingAsrSlot -> root.fork().also { slots += it }
+                    is StreamingAsrSlot -> root.fork().also { slots += it }
                     else -> root
                 }
                 val vad = SileroVad(vadLease.files.values.single())
                 vads += vad
                 vad.prepare({ status(it) }, {})
                 passes[stream] = if (slot is StreamingAsrSlot) {
-                    val pass = LivePass(id, stream, slot, vad, partial, silenceTimeoutMs = timeout,
+                    val activity = if (slot is SpecialistAsr) vad.withQuietOnsets(vads, ::status) else vad
+                    val pass = LivePass(id, stream, slot, activity, partial, silenceTimeoutMs = timeout,
+                        minSpeechSamples = minimumVoicedSamples(root is SpecialistAsr),
                         overlap = overlap, worker = worker.takeIf { overlap != null }, regionalFinals = retry)
                     pass.begin()
                     NativeSegmentPass(pass)
                 } else BatchSegmentPass(id, stream, vad, slot, source, timeout)
             }
-            val live = LiveRuntimes(passes, slots, vads, leases, reservation, listOfNotNull(overlap, retry?.verifier))
-            if (root is SpecialistAsr && !settings.importingAudio && !settings.reprocessing) {
-                worker.warmHints(root, settings.meetingLanguages.preloadRoutes())
-            }
-            return live
+            return LiveRuntimes(passes, slots, vads, leases, reservation, listOfNotNull(overlap, retry?.verifier),
+                router = root as? SpecialistAsr, screenVoices = settings.overlapEnabled || overlap?.screenOnly == true)
         } catch (failure: Exception) {
             retry?.verifier?.close()
             overlap?.close()
@@ -177,9 +185,7 @@ internal class SpeechRuntimes(private val env: AppEnvironment, private val provi
     private fun stageMoonshineFiles(sessionId: String, files: Map<String, File>): File {
         val directory = File(env.context.cacheDir, "moonshine-${sessionId.take(8)}-${System.nanoTime()}")
         check(directory.mkdirs()) { "Could not create the Moonshine staging directory" }
-        for ((name, file) in files) {
-            file.copyTo(File(directory, name), overwrite = true)
-        }
+        for ((name, file) in files) file.copyTo(File(directory, name), overwrite = true)
         return directory
     }
 
@@ -253,8 +259,10 @@ internal class SpeechRuntimes(private val env: AppEnvironment, private val provi
                     SherpaOfflineAsr(files, lease.pack.displayName, modelType = "", numThreads = 1)
                 } else SherpaOfflineAsr(files, displayName = lease.pack.displayName)
                 ModelRuntime.SHERPA_STREAMING_CTC -> SherpaStreamingCtcAsr(files, name = lease.pack.displayName)
-                ModelRuntime.SHERPA_STREAMING_TRANSDUCER ->
-                    SherpaStreamingAsr.create(files, displayName = lease.pack.displayName)
+                ModelRuntime.SHERPA_STREAMING_TRANSDUCER -> if (lease.pack.id == OfflineSpeech.SCICOM_LIVE) {
+                    SherpaStreamingAsr(files, name = lease.pack.displayName, modelType = "", numThreads = 1,
+                        decodingMethod = "greedy_search", tailSamples = 10_560)
+                } else SherpaStreamingAsr.create(files, displayName = lease.pack.displayName)
                 ModelRuntime.MOONSHINE_STREAMING ->
                     error("Moonshine is a live engine; install a final ASR pack for the final pass")
                 ModelRuntime.LITERT_LM_ASR -> openLiteRtLmAsr(lease)
@@ -272,8 +280,7 @@ internal class SpeechRuntimes(private val env: AppEnvironment, private val provi
             } catch (missing: ClassNotFoundException) {
                 error("Qwen3-ASR is selected but this build has no -Pkiku.litertlm=true runtime")
             }
-            val slot = type.getConstructor(java.io.File::class.java).newInstance(bundle) as AsrSlot
-            return slot
+            return type.getConstructor(File::class.java).newInstance(bundle) as AsrSlot
         }
 
         fun runtimeFiles(lease: ModelPackLease): Map<String, File> = buildMap {

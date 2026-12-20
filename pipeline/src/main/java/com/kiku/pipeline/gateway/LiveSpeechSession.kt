@@ -122,18 +122,24 @@ internal class LiveSpeechSession(
             // A no-audio flush may be timestamped at this window’s starting boundary.
             event.fromFinalize && current.committing && event.transcript.isBlank() -> complete(current)
             !event.isFinal -> current.partial = event.transcript
-            else -> {
-                val through = ((event.startSeconds + event.durationSeconds) * VadSegmenter.SAMPLE_RATE_HZ).toLong()
-                if (through in 1..current.start) return
-                current.finalizedThrough = maxOf(through, current.finalizedThrough)
-                current.partial = ""
-                if (event.transcript.isNotBlank()) {
-                    current.finals += event.transcript.trim()
-                    current.turns += event.turns
-                }
-                if (current.committing && (event.fromFinalize || through >= sent)) complete(current)
-            }
+            else -> deepgramFinal(current, event)
         }
+    }
+
+    private fun deepgramFinal(current: Segment, event: DeepgramEvent.Results) {
+        val through = ((event.startSeconds + event.durationSeconds) * VadSegmenter.SAMPLE_RATE_HZ).toLong()
+        // A zero-duration flush can carry final words at the new window’s origin. A timed
+        // result ending there still belongs to the previous window and must not be repeated.
+        val originFlush = event.fromFinalize && current.committing && event.durationSeconds == 0.0 &&
+            through == current.start
+        if (through in 1..current.start && !originFlush) return
+        current.finalizedThrough = maxOf(through, current.finalizedThrough)
+        current.partial = ""
+        if (event.transcript.isNotBlank()) {
+            current.finals += event.transcript.trim()
+            current.turns += event.turns
+        }
+        if (current.committing && (event.fromFinalize || through >= sent)) complete(current)
     }
 
     private fun scribe(current: Segment, event: ScribeEvent) {

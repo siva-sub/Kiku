@@ -43,6 +43,11 @@ internal class CaptureServiceState {
         }
     }
 
+    /** An early reader failure has already released its tapes; claim exactly that prepared session. */
+    fun claimFailedPrepare(token: Long): Boolean = synchronized(lock) {
+        mode == Mode.ACTIVE && generation == token && beginTeardown()
+    }
+
     /** True for the one caller that must tear the session down; every other caller must do nothing. */
     fun beginTeardown(): Boolean = synchronized(lock) {
         if (mode == Mode.PREPARING || mode == Mode.FINALIZING) return false

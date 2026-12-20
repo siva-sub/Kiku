@@ -84,7 +84,7 @@ class LibraryChatAdapterTest {
         val turn = started(engine.prepare(conversation.id, "atlas program"))
         val fake = FakeGenerator { request ->
             assertTrue("the app adapter must add a grammar", request.grammar.isNotBlank())
-            val id = Regex("\"([tn]:[^\"]+)\"").find(request.grammar)?.groupValues?.get(1)
+            val id = Regex("\"(e[0-9]+)\"").find(request.grammar)?.groupValues?.get(1)
             assertNotNull("the grammar must contain the frozen citation id", id)
             answer("STATUS\tanswered\nANSWER\tIt launches in May.\nCITES\t$id\nNEAREST\t\n")
         }
@@ -97,7 +97,26 @@ class LibraryChatAdapterTest {
         assertEquals(ChatMessageStatus.ANSWERED, done.status)
         assertEquals(turn.request.excerpts.first().citationId, done.citations.single().citationId)
         assertTrue(done.text.length <= 200)
-        assertTrue(fake.requests.single().grammar.contains("\"${turn.request.excerpts.first().citationId}\""))
+        assertTrue(fake.requests.single().grammar.contains("\"e1\""))
+    }
+
+    @Test
+    fun `on device chat uses only short aliases and resolves them back to the exact journal ids`() = runTest {
+        val sessions = SessionStore(tmp.newFolder("local"))
+        val slot = ChatGeneratorSlot()
+        val engine = engine(slot, store(), sessions)
+        val turn = started(engine.prepare(engine.createConversation(ChatScope.AllActive).id, "atlas program"))
+        val fake = FakeGenerator { request ->
+            assertTrue(request.greedy)
+            assertTrue(request.grammar.contains("\"e1\""))
+            assertTrue(request.prompt.contains("[e1]"))
+            assertFalse(request.prompt.contains(turn.request.excerpts.first().citationId))
+            answer("STATUS\tanswered\nANSWER\tIt launches in May.\nCITES\te1\nNEAREST\t\n")
+        }
+        slot.use(GrammarChatGenerator(fake, turn.request))
+        val done = (engine.answer(turn) as ChatTurnResult.Finished).turn.assistantMessage
+        assertEquals(ChatMessageStatus.ANSWERED, done.status)
+        assertEquals(turn.request.excerpts.first().citationId, done.citations.single().citationId)
     }
 
     @Test

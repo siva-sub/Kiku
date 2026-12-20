@@ -128,9 +128,17 @@ _Avoid_: notes export, summary file
 
 **Stage**:
 One of the three processing steps that produce a [[meeting file]]: **1** transcription, **2** cleanup
-(filler removal, punctuation, speaker repair, in place), **3** intelligence (LLM sections inserted above
+(formatting the display, preserving raw speech), **3** intelligence (LLM sections inserted above
 the transcript, which is never rewritten).
 _Avoid_: phase, pass
+
+**Transcript cleanup**:
+A separate, optional suggestion review for a finished session. Only accepted display changes enter a new
+transcript version. Restoring a version does not change the original recording or discard newer versions.
+
+**Noise suppression**:
+Optional local processing of the microphone signal for transcription and playback. The original is what
+Android delivered, even if the headset processed it. A cleaned recording is a separate, aligned copy.
 
 **Note template**:
 The prompt that shapes stage 3 — the sections, their order and their rules. A session picks one; a
@@ -283,8 +291,8 @@ _Avoid_: voice share, attribution rate.
 _Avoid_: mode, level, setting.
 
 **Provisional text**:
-Recogniser output that can still change. Shown greyed, never selectable, never persisted, at most one segment
-(recording-ux.md).
+Recogniser output that can still change. Shown greyed, never selectable, never persisted. The live transcript
+shows at most one segment per stream; the floating preview shows at most one overall (recording-ux.md).
 _Avoid_: partial, interim, draft.
 
 **My notes**:

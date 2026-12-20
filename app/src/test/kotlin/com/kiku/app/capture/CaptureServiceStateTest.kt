@@ -16,6 +16,21 @@ class CaptureServiceStateTest {
 
     private val state = CaptureServiceState()
 
+    @Test
+    fun `mic loss while waiting for consent releases only its prepared slot`() {
+        val token = started(state)
+        assertFalse(state.claimFailedPrepare(token))
+        state.finishPrepare()
+        assertTrue(state.claimFailedPrepare(token))
+        assertFalse(state.accepts(token))
+        assertFalse(state.claimFailedPrepare(token))
+        state.finishTeardown()
+        val retry = started(state)
+        state.finishPrepare()
+        assertFalse(state.claimFailedPrepare(token))
+        assertTrue(state.accepts(retry))
+    }
+
     private fun started(state: CaptureServiceState): Long {
         val claim = state.beginPrepare()
         assertTrue("prepare was rejected: $claim", claim is CaptureServiceState.PrepareClaim.Started)

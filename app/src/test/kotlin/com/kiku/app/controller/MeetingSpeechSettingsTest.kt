@@ -15,6 +15,11 @@ import org.junit.Test
 import java.io.File
 
 class MeetingSpeechSettingsTest {
+    @Test fun `disabling overlap takes precedence over either fast or quality model`() {
+        val settings = AppSnapshot(fastOverlap = true, overlapEnabled = false)
+        assertNull(settings.fastSeparator(mapOf("compact.onnx" to File("a"))))
+    }
+
     @Test
     fun `fresh offline recording settings shorten the pause without changing generic hosts`() {
         val quick = defaultSpeechPause(bundled = true)

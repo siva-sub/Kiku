@@ -6,11 +6,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.kiku.app.controller.AppController
@@ -18,9 +21,9 @@ import com.kiku.app.controller.AppSnapshot
 import com.kiku.app.controller.SessionDocument
 import com.kiku.app.player.SessionPlayer
 import com.kiku.app.ui.components.QuietSuccess
-import com.kiku.core.PlaybackState
 import com.kiku.core.TranscriptIndex
 import com.kiku.core.Utterance
+import kotlinx.coroutines.flow.first
 
 /**
  * A finished meeting is one document with two views: the transcript (where playback verifies a note) and
@@ -39,10 +42,12 @@ fun SessionDetailScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val visibleTranscript = remember(document.id, document.transcript) {
-        document.transcript.filter { it.droppedReason == null && !it.hiddenByUser }
+        readableTurns(document.transcript)
     }
     val index = remember(document.id, visibleTranscript) { TranscriptIndex(visibleTranscript) }
-    val player = remember(document.id, document.audioFile) { SessionPlayer(context, scope) }
+    val player = remember(document.id, document.audioFile, controller) {
+        SessionPlayer(context, scope, controller::runAudioProcessing)
+    }
     val transcriptListState = rememberLazyListState()
     val notesListState = rememberLazyListState()
     // Turns belong to one version. The notes and metadata editors belong to the meeting.
@@ -57,8 +62,9 @@ fun SessionDetailScreen(
         )
     ) { SessionDetailSelection(initialPane) }
     val hasAudio = document.audioFile?.isFile == true
+    val durationMs by remember(player) { derivedStateOf { player.cursor.durationMs } }
     val knownDurationMs = if (hasAudio) {
-        (player.cursor.durationMs.takeIf { it > 0 } ?: index.durationMs).takeIf { it > 0 }
+        (durationMs.takeIf { it > 0 } ?: index.durationMs).takeIf { it > 0 }
     } else {
         null
     }
@@ -83,16 +89,14 @@ fun SessionDetailScreen(
             controller.consumeAudioSeek(request.ticket)
         }
     }
-    val activeId = index.activeAt(player.cursor.positionMs)?.id
-    LaunchedEffect(activeId, selection.selectedId) {
-        // A tapped line is SELECTED only until playback advances to another line; it never pins the
-        // highlight while the reader is listening somewhere else.
-        if (player.cursor.state != PlaybackState.UNAVAILABLE &&
-            selection.selectedId != null &&
-            activeId != selection.selectedId
-        ) {
-            selection.selectedId = null
+    LaunchedEffect(player, index, selection.selectedId) {
+        val selected = selection.selectedId ?: return@LaunchedEffect
+        val start = index.utterance(selected)?.startMs
+        // The last turn at a shared timestamp need not be the one the reader selected.
+        snapshotFlow { player.cursor }.first { cursor ->
+            cursor.hasAudio && index.activeAt(cursor.positionMs)?.startMs != start
         }
+        if (selection.selectedId == selected) selection.selectedId = null
     }
 
     SessionDocumentBody(
@@ -153,9 +157,12 @@ private fun SessionDocumentBody(
         onFocusConsumed = { selection.focusLineId = null },
         onSelectLine = { line ->
             selection.selectedId = line.id
+            selection.focusLineId = null
             selection.citationNotice = null
-            player.resumeFollowing()
-            player.seekTo(line.startMs)
+            if (player.cursor.hasAudio) {
+                player.resumeFollowing()
+                player.seekTo(line.startMs)
+            }
         },
         onSpeakerClick = { overlays.renameSpeaker = it },
         onCitation = { overlays.citation = it },
@@ -174,7 +181,7 @@ private fun SessionDocumentBody(
         onTurnActions = { edit.turnActions = it },
         onAddTurn = { edit.manualTurnOpen = true },
         onAssignSelection = {
-            val selected = document.transcript.filter { it.id in edit.selectedIds }
+            val selected = selectedTurns(readableTurns(document.transcript), edit.selectedIds)
             if (selected.isNotEmpty()) {
                 edit.assignLines = selected
             }

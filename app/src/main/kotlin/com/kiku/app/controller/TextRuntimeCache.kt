@@ -107,6 +107,12 @@ internal class TextRuntimeCache {
         }
     }
 
+    /** Observe any open that was still pending when a competing stage requested eviction. */
+    suspend fun retireAll() = lifecycle.withLock {
+        synchronized(lock) { current }?.let { retireLocked(it) }
+        drainLocked()
+    }
+
     suspend fun drain() {
         lifecycle.withLock { drainLocked() }
     }

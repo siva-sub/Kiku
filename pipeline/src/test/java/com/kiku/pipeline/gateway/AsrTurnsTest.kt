@@ -7,6 +7,21 @@ import org.junit.Test
 
 class AsrTurnsTest {
     @Test
+    fun `Scribe simultaneous words attach to their own speaker without made up time`() {
+        val words = json("""[
+            {"text":"Go","start":1,"end":1.1,"speaker_id":"speaker_0"},
+            {"text":"now","start":1.1,"end":1.1,"speaker_id":"speaker_0"},
+            {"text":"I","start":1.1,"end":1.1,"speaker_id":"speaker_1"},
+            {"text":"am","start":1.1,"end":1.1,"speaker_id":"speaker_1"},
+            {"text":"here","start":1.1,"end":1.35,"speaker_id":"speaker_1"},
+            {"text":"啊","start":1.35,"end":1.35,"speaker_id":"speaker_1"}]""")
+        val lines = listOf(AsrTurn(1000, 1100, "Go now", 0), AsrTurn(1100, 1350, "I am here啊", 1))
+        assertEquals(lines, AsrTurns.elevenLabs(words, true, "Go now I am here啊"))
+        assertTrue(AsrTurns.elevenLabs(words, true, "Go now I am here啊 omitted").isEmpty())
+        assertTrue(AsrTurns.elevenLabs(json("""[{"text":"I","start":1,"end":1}]"""), true).isEmpty())
+    }
+
+    @Test
     fun `speaker changes, spaces and punctuation retain all multilingual text`() {
         val words = json("""[
             {"text":"Bonjour","start":0.1,"end":0.4,"speaker_id":"speaker_0"},

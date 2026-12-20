@@ -1,0 +1,47 @@
+Kiku for Android — model credits
+
+Exact source URLs: https://huggingface.co/{repo}/resolve/{revision}/{file}.
+Use the repo, revision and file from the adjacent model-sources.json. Kiku
+checks the downloaded bytes without modifying the listed exports.
+
+Scicom International, Tiny Malaysian STT Transducer (640 ms live and offline v6
+INT8), Apache-2.0. https://huggingface.co/Scicom-intl/Tiny-Malaysian-STT-Transducer
+Qwen Team, Alibaba Cloud: Qwen3.5-0.8B, GGUF Q4_K_M conversion by Unsloth,
+Apache-2.0. https://huggingface.co/Qwen/Qwen3.5-0.8B
+Google DeepMind: EmbeddingGemma 2, GGUF Q4_K_M conversion by prithivMLmods,
+Apache-2.0. https://huggingface.co/google/embeddinggemma-2
+The Apache licence is included as Apache-2.0.txt.
+
+Hongji Wang et al. (WeNet/WeSpeaker), WeSpeaker ResNet34-LM. Wrapper by
+Hervé Bredin (pyannote); FP32 LiteRT conversion by soniqo. Weights used under
+CC BY 4.0, https://creativecommons.org/licenses/by/4.0/ . No endorsement implied.
+https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM
+https://huggingface.co/soniqo/WeSpeaker-ResNet34-LM-LiteRT
+
+Silero VAD v5. ONNX export by soniqo.
+https://github.com/snakers4/silero-vad
+Copyright (c) 2020-present Silero Team
+
+pyannote segmentation 3.0, LiteRT conversion by soniqo.
+https://huggingface.co/pyannote/segmentation-3.0
+Copyright (c) 2023 CNRS
+
+MIT License (Silero VAD and pyannote segmentation)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -87,7 +87,7 @@ internal class SpeakerActions(
             return
         }
         val launched = env.scope.launch(Dispatchers.IO + CoroutineName("kiku-enrolment"), start = CoroutineStart.LAZY) {
-            runEnrolment(profile, replace)
+            env.withModelStage(ModelStage.ENROLMENT) { runEnrolment(profile, replace) }
         }
         synchronized(lock) { job = launched }
         launched.invokeOnCompletion { cause ->

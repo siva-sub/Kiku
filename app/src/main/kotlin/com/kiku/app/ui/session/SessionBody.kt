@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -55,14 +57,21 @@ internal fun SessionBody(
     onRedo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = KikuTheme.colors
-    Column(modifier.fillMaxSize().background(colors.surface)) {
+    Column(modifier.fillMaxSize().background(KikuTheme.colors.surface)) {
+        val reader = pane == SessionPane.TRANSCRIPT
+        val shown = remember(document.transcript) { readableTurns(document.transcript) }
         if (edit.editingId != null) {
             EditingHeader(document.title)
+        } else if (reader && edit.selectionMode) {
+            SelectionToolbar(edit, shown, onAssignSelection) { ids ->
+                controller.removeTranscriptTurns(document.id, ids)
+            }
+        } else if (reader && edit.finding) {
+            FindTurnsBar(edit, shown, transcriptListState)
         } else {
             SessionHeader(
                 document = document,
-                durationMs = maxOf(index.durationMs, player.cursor.durationMs),
+                durationMs = sessionDurationMs(index, player),
                 archived = snapshot.isArchived(document.id),
                 draft = snapshot.isDraft(document.id),
                 canMove = snapshot.canMoveSession(document.id),
@@ -79,16 +88,12 @@ internal fun SessionBody(
                 canRedo = document.canRedo,
                 onParticipants = onParticipants,
                 onUndo = onUndo,
-                onRedo = onRedo
+                onRedo = onRedo,
+                onFind = { player.pause(); edit.finding = true },
+                onSelect = { player.pause(); onToggleSelectionMode() },
+                onAdd = onAddTurn
             )
-            val allowAi = snapshot.aiEnabled && snapshot.availableToAi(document.id)
-            if (pane == SessionPane.TRANSCRIPT && allowAi) VoiceReview(snapshot, document, controller, player::pause)
-            val readingNotes = pane == SessionPane.NOTES
-            NotesReviewBanner(
-                visible = allowAi && document.notesNeedReview,
-                reviewLabel = if (readingNotes) "Review transcript" else "Review notes",
-                onReview = { onPane(if (readingNotes) SessionPane.TRANSCRIPT else SessionPane.NOTES) }
-            )
+            ReviewTools(snapshot, document, controller, pane, onPane, player)
         }
         SessionStatus(snapshot, controller)
         when (pane) {
@@ -106,12 +111,8 @@ internal fun SessionBody(
                 edit = edit,
                 notice = notice,
                 onDismissNotice = onDismissNotice,
-                onToggleSelectionMode = onToggleSelectionMode,
                 onToggleSelection = onToggleSelection,
                 onTurnActions = onTurnActions,
-                onAddTurn = onAddTurn,
-                onAssignSelection = onAssignSelection,
-                onOpenNotes = { onPane(SessionPane.NOTES) },
                 modifier = Modifier.weight(1f)
             )
             SessionPane.NOTES -> NotesPane(
@@ -132,6 +133,28 @@ internal fun SessionBody(
             )
         }
     }
+}
+
+@Composable
+private fun ReviewTools(
+    snapshot: AppSnapshot, document: SessionDocument, controller: AppController, pane: SessionPane,
+    onPane: (SessionPane) -> Unit, player: SessionPlayer
+) {
+    val allowAi = snapshot.aiEnabled && snapshot.availableToAi(document.id)
+    if (pane == SessionPane.TRANSCRIPT && allowAi) VoiceReview(snapshot, document, controller, player::pause)
+    val readingNotes = pane == SessionPane.NOTES
+    NotesReviewBanner(
+        visible = allowAi && document.notesNeedReview,
+        reviewLabel = if (readingNotes) "Review transcript" else "Review notes",
+        onReview = { onPane(if (readingNotes) SessionPane.TRANSCRIPT else SessionPane.NOTES) }
+    )
+}
+
+@Composable
+private fun sessionDurationMs(index: TranscriptIndex, player: SessionPlayer): Long {
+    val transcriptDuration = remember(index) { index.durationMs }
+    val recordingDuration by remember(player) { derivedStateOf { player.cursor.durationMs } }
+    return maxOf(transcriptDuration, recordingDuration)
 }
 
 @Composable

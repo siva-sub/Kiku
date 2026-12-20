@@ -20,6 +20,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,20 +38,24 @@ import com.kiku.app.ui.KikuTheme
 class PermissionState(
     val granted: Boolean,
     val request: () -> Unit,
-    val openSettings: () -> Unit
+    val openSettings: () -> Unit,
+    val refresh: () -> Unit = {}
 )
 
 @Composable
-fun rememberPermissionState(permission: String): PermissionState {
+fun rememberPermissionState(permission: String, onChecked: () -> Unit = {}): PermissionState {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val checked by rememberUpdatedState(onChecked)
     var granted by remember(permission) { mutableStateOf(context.isGranted(permission)) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+    fun refresh() {
         granted = context.isGranted(permission)
+        checked()
     }
-    DisposableEffect(lifecycleOwner, permission) {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+    DisposableEffect(lifecycleOwner, context, permission) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) granted = context.isGranted(permission)
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -58,12 +63,22 @@ fun rememberPermissionState(permission: String): PermissionState {
     return PermissionState(
         granted = granted,
         request = { if (!granted) launcher.launch(permission) },
-        openSettings = { context.openAppSettings() }
+        openSettings = { context.openAppSettings() },
+        refresh = ::refresh
     )
 }
 
+/** A runtime dialog may pause without stopping the activity, so onStart alone cannot refresh the tier rows. */
 @Composable
-fun rememberMicrophonePermission(): PermissionState = rememberPermissionState(Manifest.permission.RECORD_AUDIO)
+fun rememberMicrophonePermission(onChecked: () -> Unit): PermissionState =
+    rememberPermissionState(Manifest.permission.RECORD_AUDIO, onChecked)
+
+@Composable
+internal fun MicrophoneAccess(state: PermissionState) {
+    if (!state.granted) {
+        PermissionRow("Microphone access", "Required for every recording source.", state, required = true)
+    }
+}
 
 /** POST_NOTIFICATIONS exists from API 33; below that the ongoing notification needs no runtime grant. */
 @Composable

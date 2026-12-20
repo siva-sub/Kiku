@@ -97,12 +97,14 @@ internal object AsrTurns {
             // Space and punctuation tokens may be zero-duration; alignment restores them from the text.
             if (token.none(Char::isLetterOrDigit)) continue
             val speaker = if (diarize) item.speaker(scribe) ?: defaultSpeaker else null
-            val word = item.timed(token, speaker) ?: return emptyList()
+            val word = item.timed(token, speaker, allowPoint = scribe) ?: return emptyList()
             if (word.startMs < previousStart) return emptyList()
             previousStart = word.startMs
             result.append(word)
         }
-        return result
+        // Scribe can align several lexical tokens to one instant during crosstalk. Only retain
+        // them inside a same-speaker group with a real span; never invent a turn duration.
+        return result.takeUnless { turns -> turns.any { it.endMs <= it.startMs } }.orEmpty()
     }
 
     private fun JsonObject.token(scribe: Boolean): String? {
@@ -161,10 +163,11 @@ internal object AsrTurns {
 
     private fun Char.isTrailingMark() = !isLetterOrDigit() && !isWhitespace() && this !in "“‘«（(「『["
 
-    private fun JsonObject.timed(text: String, speaker: Int?): AsrTurn? {
+    private fun JsonObject.timed(text: String, speaker: Int?, allowPoint: Boolean = false): AsrTurn? {
         val start = millis("start") ?: return null
         val end = millis("end") ?: return null
-        if (end <= start || text.isBlank()) return null
+        if (text.isBlank()) return null
+        if (end < start || (!allowPoint && end == start)) return null
         return AsrTurn(start, end, text.trim(), speaker)
     }
 

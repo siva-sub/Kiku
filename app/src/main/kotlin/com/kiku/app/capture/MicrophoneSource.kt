@@ -7,14 +7,21 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import com.kiku.core.Stream
 
+/** Never fall back to irreversible communication processing unless the reader explicitly requested it. */
+internal fun microphoneSources(communication: Boolean, unprocessed: Boolean): List<Int> = when {
+    communication -> listOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+    unprocessed -> listOf(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.VOICE_RECOGNITION)
+    else -> listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+}
+
 /**
- * The microphone stream (ADR-0002's *Me*). `VOICE_COMMUNICATION` is deliberate: it asks the platform for its
- * echo canceller, noise suppressor and gain control, which is the only AEC a meeting app can rely on when the
- * remote side is played through the same phone's speaker (ADR-0003, recording-ux §3).
+ * The microphone stream (ADR-0002's *Me*). The communication preset is opt-in because Android may
+ * permanently apply echo cancellation, noise suppression and automatic gain before we see any PCM.
  *
  * [recordContext] is the context the AudioRecord is attributed to; a `RecognitionService` passes the caller's
  * attribution source there and Kiku's own context as [permissionContext], so the mic use is blamed on the caller
@@ -25,12 +32,15 @@ import com.kiku.core.Stream
  */
 class MicrophoneSource(
     private val recordContext: Context,
-    private val permissionContext: Context = recordContext
+    private val permissionContext: Context = recordContext,
+    microphoneInput: MicrophoneInput = MicrophoneInput.AUTOMATIC,
+    private val communicationEffects: Boolean = false
 ) : PcmSource {
 
     override val stream: Stream = Stream.ME
     override var onPlatformStop: ((String) -> Unit)? = null
 
+    private val route = MicrophoneRoute(permissionContext, microphoneInput)
     private var record: AudioRecord? = null
 
     override val silenced: Boolean
@@ -61,43 +71,53 @@ class MicrophoneSource(
             .setSampleRate(CaptureAudio.SAMPLE_RATE_HZ)
             .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
             .build()
-        val bufferBytes = maxOf(minBuffer * 2, CaptureAudio.CHUNK_SAMPLES * CaptureAudio.BYTES_PER_SAMPLE * 5)
-        val created = try {
-            AudioRecord.Builder()
-                .setContext(recordContext)
-                .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
-                .setAudioFormat(format)
-                .setBufferSizeInBytes(bufferBytes)
-                .build()
-        } catch (failure: Exception) {
-            throw CaptureSourceException(
-                CaptureErrorCode.MIC_UNAVAILABLE,
-                "AudioRecord could not be created: ${failure.message}",
-                failure
-            )
+        val bufferBytes = CaptureAudio.recordBufferBytes(minBuffer)
+        val unprocessed = try {
+            permissionContext.getSystemService(AudioManager::class.java)
+                ?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED).toBoolean()
+        } catch (_: RuntimeException) {
+            false
         }
-        if (created.state != AudioRecord.STATE_INITIALIZED) {
+        var failure: Exception? = null
+        for (source in microphoneSources(communicationEffects, unprocessed)) {
+            val created = try {
+                AudioRecord.Builder()
+                    .setContext(recordContext)
+                    .setAudioSource(source)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(bufferBytes)
+                    .build()
+            } catch (rejected: RuntimeException) {
+                failure = rejected
+                continue
+            }
+            if (created.state == AudioRecord.STATE_INITIALIZED) {
+                record = created
+                return
+            }
             created.release()
-            throw CaptureSourceException(CaptureErrorCode.MIC_UNAVAILABLE, "AudioRecord is not initialised")
         }
-        record = created
+        throw CaptureSourceException(CaptureErrorCode.MIC_UNAVAILABLE, "Microphone could not be opened", failure)
     }
 
     override fun start() {
         val active = record ?: throw CaptureSourceException(CaptureErrorCode.MIC_UNAVAILABLE, "microphone not open")
         if (active.recordingState == AudioRecord.RECORDSTATE_RECORDING) return
         try {
-            active.startRecording()
+            route.start(active) { active.startRecording() }
+        } catch (failure: CaptureSourceException) {
+            throw failure
         } catch (failure: Exception) {
             throw CaptureSourceException(
                 CaptureErrorCode.MIC_UNAVAILABLE,
-                "microphone could not start: ${failure.message}",
+                "Microphone could not start",
                 failure
             )
         }
     }
 
     override fun stop() {
+        route.stop()
         val active = record ?: return
         if (active.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
         runCatching { active.stop() }
@@ -105,10 +125,11 @@ class MicrophoneSource(
 
     override fun read(buffer: ShortArray): Int {
         val active = record ?: return -1
-        return active.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
+        return route.read(active) { active.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING) }
     }
 
     override fun close() {
+        runCatching { route.close() }
         val active = record ?: return
         record = null
         runCatching { active.stop() }

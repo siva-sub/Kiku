@@ -120,8 +120,8 @@ class SpeechPreviewLatencyTest {
         try {
             coroutineScope {
                 val worker = BufferedSpeechWorker(this)
-                val active = runtime.live("public-$run", sources, worker) { _, id, text ->
-                    env.update { it.previewSpeech(id, text) }
+                val active = runtime.live("public-$run", sources, worker) { stream, id, text ->
+                    env.update { it.previewSpeech(stream, id, text) }
                     tape.draft(id, text)
                 }
                 live = active

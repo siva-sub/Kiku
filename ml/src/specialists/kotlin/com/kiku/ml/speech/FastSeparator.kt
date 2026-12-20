@@ -1,9 +1,5 @@
 package com.kiku.ml.speech
 
-import ai.onnxruntime.OnnxJavaType
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import java.io.File
 import java.nio.FloatBuffer
 import kotlin.math.abs
@@ -14,45 +10,10 @@ import kotlin.math.abs
  * overlap; close waits for inference. Route longer turns intact to SepFormer rather than growing
  * activation memory or splicing windows whose speakers can swap and whose gains can change.
  */
-internal class FastSeparator(model: File) : AutoCloseable {
-    private var closed = false
-    private val session = lazy {
-        val env = OrtEnvironment.getEnvironment()
-        OrtSession.SessionOptions().use { options ->
-            options.setIntraOpNumThreads(2)
-            // VAD turns vary in length. Do not retain a high-water arena or cache per-shape patterns.
-            options.setCPUArenaAllocator(false)
-            options.setMemoryPatternOptimization(false)
-            env.createSession(model.absolutePath, options)
-        }
-    }
-
-    /** Two normalized tracks on the original sample clock, or none to request the fallback. */
-    @Synchronized
-    fun separate(samples: FloatArray): List<FloatArray> {
-        check(!closed) { "Fast separator is closed" }
-        // The replay decoder needs at least 500 ms of voiced PCM per source.
-        if (samples.size !in 8_000..4 * 16_000 || samples.any { it !in -1f..1f }) return emptyList()
-        if (samples.all { it == 0f }) return emptyList()
-        val active = session.value
+internal class FastSeparator(model: File) : ShortSeparator(model) {
+    override fun split(samples: FloatArray): List<FloatArray> {
         val length = padded(samples.size)
-        val shape = longArrayOf(1, length.toLong())
-        val input = FloatBuffer.wrap(samples.copyOf(length))
-        OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), input, shape).use { tensor ->
-            active.run(mapOf("mixture" to tensor)).use { outputs ->
-                val value = outputs.get("sources").orElse(null) as? OnnxTensor ?: return emptyList()
-                if (value.info.type != OnnxJavaType.FLOAT ||
-                    !value.info.shape.contentEquals(longArrayOf(1, 2, length.toLong()))) return emptyList()
-                return fastTracks(samples, value.floatBuffer)
-            }
-        }
-    }
-
-    @Synchronized
-    override fun close() {
-        if (closed) return
-        closed = true
-        if (session.isInitialized()) session.value.close()
+        return infer(samples.copyOf(length), longArrayOf(1, 2, length.toLong())) { fastTracks(samples, it) }
     }
 }
 

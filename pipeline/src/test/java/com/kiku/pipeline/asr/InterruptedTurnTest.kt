@@ -17,8 +17,9 @@ class InterruptedTurnTest {
 
     @Test fun `recover exclusive speech around real overlap without inventing or dropping words`() {
         val anchors = RecognitionPieces(pieces, starts)
-        val turns = requireNotNull(plan.recover(segment, pcm, anchors))
+        val turns = requireNotNull(plan.recover(segment.copy(decoderName = "Regional"), pcm, anchors))
         assertEquals(listOf("Keep it.", "Both speak.", "End."), turns.map { it.text })
+        assertEquals(List(3) { "Regional" }, turns.map { it.decoderName })
         assertEquals(listOf(5000L, 45000L, 77000L), turns.map { it.span.startSample })
         assertEquals(listOf(45000L, 77000L, 117000L), turns.map { it.span.endSample })
         assertEquals(listOf(false, true, false), turns.map { it.unresolvedOverlap })

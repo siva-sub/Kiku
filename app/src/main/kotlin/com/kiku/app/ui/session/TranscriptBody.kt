@@ -1,14 +1,12 @@
 package com.kiku.app.ui.session
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -17,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -24,15 +23,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.kiku.app.controller.SessionDocument
 import com.kiku.app.player.SessionPlayer
 import com.kiku.app.ui.KikuTheme
-import com.kiku.app.ui.components.QuietPrimaryButton
-import com.kiku.app.ui.components.QuietTextAction
 import com.kiku.app.ui.components.TranscriptRow
 import com.kiku.core.LineHighlight
-import com.kiku.core.PlaybackState
 import com.kiku.core.SpeakerLabel
 import com.kiku.core.TranscriptIndex
 import com.kiku.core.Utterance
@@ -42,6 +37,7 @@ internal fun TranscriptBody(
     document: SessionDocument,
     index: TranscriptIndex,
     player: SessionPlayer,
+    hasAudio: Boolean,
     listState: LazyListState,
     selectedId: String?,
     focusLineId: String?,
@@ -55,28 +51,19 @@ internal fun TranscriptBody(
     modifier: Modifier = Modifier
 ) {
     val colors = KikuTheme.colors
-    val cursor = player.cursor
-    // Echo-marked and user-hidden lines stay in the durable meeting, but never render in the transcript pane.
-    val displayed = remember(document.id, document.transcript) {
-        document.transcript.filter {
-            it.droppedReason == null && !it.hiddenByUser &&
-                it.displayText.isNotBlank()
-        }
-    }
+    val displayed = remember(document.transcript) { readableTurns(document.transcript) }
     val concurrent = remember(displayed) { intersectingTurns(displayed) }
-    val marks = remember(cursor.positionMs, selectedId, displayed) {
-        index.highlights(cursor.positionMs, selectedId)
+    val following by remember(player) { derivedStateOf { player.cursor.following } }
+    val active by remember(index, player, hasAudio) {
+        derivedStateOf { if (hasAudio) index.activeAt(player.cursor.positionMs) else null }
     }
-    val activeId = index.activeAt(cursor.positionMs)?.id
-    val dragged by listState.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(dragged) {
-        if (dragged) player.readerScrolled()
-    }
+    val highlights = remember(index, active) { TurnHighlights(index, active) }
     TranscriptScrollEffects(
         transcript = displayed,
         listState = listState,
-        activeId = activeId,
-        following = cursor.following && edit.editingId == null,
+        player = player,
+        activeId = highlights.followedId(selectedId),
+        following = following && edit.reading,
         focusLineId = focusLineId,
         onFocusConsumed = onFocusConsumed
     )
@@ -89,15 +76,15 @@ internal fun TranscriptBody(
             ) {
                 items(displayed, key = { it.id }) { line ->
                     if (line.id == edit.editingId) {
-                        InlineTurnEditor(line, edit)
-                        InlineTiming(document, displayed, line, edit, player, controller)
+                        InlineTurnEditor(document, displayed, line, edit, player, controller)
                     } else {
-                        ReadingRow(line, marks[line.id], edit, onTurnActions, onToggleSelection,
+                        val mark = highlights.visible(line.id, selectedId, edit)
+                        ReadingRow(line, mark, hasAudio, document.dualRecording, edit, onTurnActions, onToggleSelection,
                             onSelectLine, onSpeakerClick, line.id in concurrent || line.speaker == SpeakerLabel.Overlap)
                     }
                 }
             }
-            if (edit.editingId == null && !cursor.following && cursor.state != PlaybackState.UNAVAILABLE) {
+            if (edit.reading && !following && hasAudio) {
                 Box(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -105,14 +92,9 @@ internal fun TranscriptBody(
                         .clip(RoundedCornerShape(20.dp))
                         .background(colors.ink)
                 ) {
-                    QuietTextAction(
-                        "Jump to the line",
-                        onClick = {
-                            player.resumeFollowing()
-                            index.activeAt(cursor.positionMs)?.let { player.seekTo(it.startMs) }
-                        },
-                        modifier = Modifier.testTag("session-jump-to-line")
-                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = player::resumeFollowing, modifier = Modifier.testTag("session-jump-to-line")
+                    ) { Text("Follow playback", color = colors.surface) }
                 }
             }
         }
@@ -126,20 +108,20 @@ internal fun TranscriptBody(
     }
 }
 
-@Composable
-fun TranscriptFooter(hasPersonalNotes: Boolean, onOpenNotes: () -> Unit) {
-    val colors = KikuTheme.colors
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).background(colors.surfaceRaised).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            if (hasPersonalNotes) "My notes" else "Jot down a thought",
-            color = colors.inkMuted,
-            fontSize = 12.sp,
-            modifier = Modifier.weight(1f)
-        )
-        QuietPrimaryButton("Open notes", onOpenNotes, modifier = Modifier.testTag("open-notes"))
+/** Rebuild the full map only at turn boundaries, not on every player tick or tap. */
+private class TurnHighlights(private val index: TranscriptIndex, private val active: Utterance?) {
+    private val marks = active?.let { index.highlights(it.startMs, selectedId = null) }.orEmpty()
+
+    // Simultaneous speakers can share a start. Follow the one the reader actually tapped.
+    fun followedId(selectedId: String?): String? =
+        selectedId?.takeIf { active != null && index.utterance(it)?.startMs == active.startMs } ?: active?.id
+
+    fun visible(id: String, selectedId: String?, edit: TranscriptEditState): LineHighlight = when {
+        edit.finding -> if (id == edit.foundId) LineHighlight.SELECTED else LineHighlight.UPCOMING
+        edit.selectionMode -> LineHighlight.UPCOMING
+        id == selectedId -> LineHighlight.SELECTED
+        id == active?.id && id != followedId(selectedId) -> LineHighlight.UPCOMING
+        else -> marks[id] ?: LineHighlight.UPCOMING
     }
 }
 
@@ -147,51 +129,68 @@ fun TranscriptFooter(hasPersonalNotes: Boolean, onOpenNotes: () -> Unit) {
 private fun TranscriptScrollEffects(
     transcript: List<Utterance>,
     listState: LazyListState,
+    player: SessionPlayer,
     activeId: String?,
     following: Boolean,
     focusLineId: String?,
     onFocusConsumed: () -> Unit
 ) {
+    val immediate = com.kiku.app.ui.LocalReduceMotion.current
+    suspend fun show(position: Int) {
+        if (position < 0) return
+        if (immediate) listState.scrollToItem(position) else listState.animateScrollToItem(position)
+    }
+    LaunchedEffect(player, listState) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start && player.cursor.hasAudio) player.readerScrolled()
+        }
+    }
     LaunchedEffect(activeId, following, focusLineId) {
         if (focusLineId == null && following && activeId != null) {
             val position = transcript.indexOfFirst { it.id == activeId }
-            if (position >= 0) listState.animateScrollToItem(position)
+            show(position)
         }
     }
     LaunchedEffect(focusLineId) {
         val target = focusLineId ?: return@LaunchedEffect
         val position = transcript.indexOfFirst { it.id == target }
-        if (position >= 0) listState.animateScrollToItem(position)
+        show(position)
         onFocusConsumed()
     }
 }
 
 @Composable
 private fun ReadingRow(
-    line: Utterance, mark: LineHighlight?, edit: TranscriptEditState,
+    line: Utterance, mark: LineHighlight, hasAudio: Boolean, dual: Boolean, edit: TranscriptEditState,
     onActions: (Utterance) -> Unit, toggle: (String) -> Unit,
     select: (Utterance) -> Unit, speaker: (Utterance) -> Unit, overlaps: Boolean
 ) {
     val reading = edit.editingId == null && !edit.selectionMode
-    val editable = reading || (edit.editingId != null && !edit.changed)
-    val more = if (reading) ({ onActions(line) }) else null
+    val selected = line.id in edit.selectedIds
     TranscriptRow(
-        line = line, highlight = mark ?: LineHighlight.UPCOMING,
-        selected = line.id in edit.selectedIds, selectionMode = edit.selectionMode,
+        line = line, highlight = mark, showSource = dual,
+        selected = selected, selectionMode = edit.selectionMode,
         onClick = when {
             edit.selectionMode -> ({ toggle(line.id) })
-            editable -> ({ edit.begin(line) })
+            reading -> ({ select(line) })
             else -> null
         },
-        onTextTap = if (editable) ({ offset -> edit.begin(line, offset) }) else null,
-        onLongClick = more, onActions = more,
+        onClickLabel = turnActionLabel(edit.selectionMode, selected, hasAudio),
+        onEdit = if (reading) ({ edit.begin(line) }) else null,
+        onActions = if (reading) ({ onActions(line) }) else null,
+        search = if (edit.finding) edit.query.trim() else "",
         overlapAction = if (reading && overlaps) ({
             edit.begin(line)
             edit.timingOpen = true
         }) else null,
-        onTimestampClick = if (reading) ({ select(line) }) else null,
         onSpeakerClick = if (reading) speakerAction(line, speaker) else null
     )
+}
+
+private fun turnActionLabel(selectionMode: Boolean, selected: Boolean, hasAudio: Boolean): String = when {
+    selectionMode && selected -> "Deselect this turn"
+    selectionMode || !hasAudio -> "Select this turn"
+    else -> "Seek to this turn"
 }
 
 private fun speakerAction(line: Utterance, onSpeakerClick: (Utterance) -> Unit): (() -> Unit)? =

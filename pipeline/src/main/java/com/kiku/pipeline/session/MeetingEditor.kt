@@ -103,18 +103,18 @@ class MeetingEditor(private val store: SessionStore) {
     }
 
     /** Exchange two current speakers on visible turns of this meeting as one undoable operation. */
-    fun swapSpeakers(sessionId: String, firstKey: String, secondKey: String): Boolean = editSpeakers(sessionId) {
+    fun swapSpeakers(sessionId: String, firstKey: String, secondKey: String): Boolean = editVisible(sessionId) {
         MeetingSpeakerSwap.capture(it.utterances, firstKey, secondKey)?.let { swap ->
             MeetingEditEvent.operation(sessionId, MeetingEditKind.SWAP_SPEAKERS, swap = swap)
         }
     }
 
     /** Move one raw voice to another speaker, or clear its label with a null target. */
-    fun moveSpeaker(sessionId: String, sourceKey: String, targetKey: String?): Boolean = editSpeakers(sessionId) {
+    fun moveSpeaker(sessionId: String, sourceKey: String, targetKey: String?): Boolean = editVisible(sessionId) {
         it.captureSpeakerMove(sessionId, sourceKey, targetKey)
     }
 
-    private fun editSpeakers(id: String, capture: (MeetingProjection) -> MeetingEditEvent?) = synchronized(store) {
+    private fun editVisible(id: String, capture: (MeetingProjection) -> MeetingEditEvent?) = synchronized(store) {
         if (store.isTrashed(id) || store.fileFor(id) == null) return@synchronized false
         val edit = capture(visibleProjection(id)) ?: return@synchronized false
         if (!store.append(edit)) return@synchronized false
@@ -197,11 +197,11 @@ class MeetingEditor(private val store: SessionStore) {
         }
 
     fun hideUtterance(sessionId: String, utteranceId: String, hidden: Boolean = true): Boolean =
-        editTurn(sessionId, utteranceId) { line ->
-            if (line.hiddenByUser == hidden) return@editTurn null
-            MeetingEditEvent.operation(sessionId, MeetingEditKind.HIDE_UTTERANCE,
-                utteranceId = line.id, hidden = hidden)
-        }
+        editTurn(sessionId, utteranceId) { it.visibilityEdit(hidden) }
+
+    /** Hide exactly these visible turns as one undoable edit, or none if any selection is stale. */
+    fun hideUtterances(sessionId: String, ids: Set<String>): Boolean =
+        editVisible(sessionId) { it.hideSelection(sessionId, ids) }
 
     /** A single undo restores both fields; a timing-only edit never pins the ASR wording. */
     fun retimeTranscript(

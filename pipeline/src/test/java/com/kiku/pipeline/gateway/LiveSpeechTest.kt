@@ -468,6 +468,35 @@ class LiveSpeechTest {
     }
 
     @Test
+    fun `Deepgram zero duration final words at a new window origin survive the stale frame check`() {
+        val slot = slot(dg, true, timeout = 600)
+        listen(object : Peer() {
+            var index = 0
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (!text.contains("Finalize")) return
+                val start = index++ * 0.5
+                if (index > 1) {
+                    webSocket.send("""{"type":"Results","is_final":true,"start":0,"duration":0.5,
+                        "channel":{"alternatives":[{"transcript":"old words"}]}}""")
+                }
+                webSocket.send("""{"type":"Results","is_final":true,"start":$start,"duration":0,
+                    "from_finalize":true,"channel":{"alternatives":[{"transcript":"Utterance $index"}]}}""")
+            }
+        })
+        slot.startStream()
+        try {
+            runBlocking {
+                repeat(2) { index ->
+                    slot.accept(FloatArray(8_000) { 0.15f })
+                    assertEquals("Utterance ${index + 1}", slot.finishSegment())
+                }
+            }
+        } finally {
+            slot.close()
+        }
+    }
+
+    @Test
     fun `the optional Deepgram flush acknowledgment may be absent after an already final result`() {
         val slot = slot(dg, false, timeout = 400)
         listen(object : Peer() {

@@ -22,6 +22,7 @@ sealed interface LiveSurfaceAction {
     data class TogglePause(override val expectedSessionId: String) : LiveSurfaceAction
     data class ToggleMute(override val expectedSessionId: String) : LiveSurfaceAction
     data class Stop(override val expectedSessionId: String) : LiveSurfaceAction
+    data class Discard(override val expectedSessionId: String) : LiveSurfaceAction
 
     /** Neither viewing nor dismissing a prompt requests generation or sends content to a provider. */
     sealed interface Prompt : LiveSurfaceAction {
@@ -71,7 +72,7 @@ sealed interface LiveSurfaceAction {
         val expected = expectedSessionId ?: return true
         if (state.sessionId != expected) return false
         return when (this) {
-            is TogglePause, is ToggleMute, is Stop -> state.isCaptureActive
+            is TogglePause, is ToggleMute, is Stop, is Discard -> state.isCaptureActive
             is Prompt -> state.isCaptureActive && state.aiEnabled && state.suggestion?.id == suggestionId &&
                 (this !is ReadPrompt || state.previewEnabled && state.suggestion.previewLine != null)
             is OpenAsk, is OpenCitations, is AskQuick -> state.aiEnabled

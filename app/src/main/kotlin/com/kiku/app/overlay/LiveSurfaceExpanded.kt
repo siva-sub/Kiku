@@ -116,7 +116,7 @@ private fun TranscriptLine(line: SurfaceTranscriptLine, index: Int) {
             line.text,
             color = if (line.provisional) colors.inkMuted else colors.ink,
             style = MaterialTheme.typography.bodyMedium,
-            maxLines = 2,
+            maxLines = if (line.provisional) 6 else 2,
             overflow = TextOverflow.Ellipsis
         )
     }

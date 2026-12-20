@@ -12,6 +12,65 @@ import org.junit.Test
 
 /** ADR-0008's three triggers, detected locally before any model is asked. */
 class TriggerDetectorTest {
+    @Test fun concreteClaimsWithoutHedgesStillNeedFactChecking() {
+        listOf("The Atlas contract covers 400 seats", "Renewal costs $900 per year",
+            "The storage limit is 80 GB", "We have a 20 percent discount",
+            "The contract requires written approval").forEach {
+            assertEquals(it, TriggerKind.CLAIM, TriggerDetector.detect(it))
+        }
+        listOf("See you at 4", "We had 3 coffees", "Is that 12?", "Agreed").forEach {
+            assertEquals(it, false, TriggerDetector.detect(it) == TriggerKind.CLAIM)
+        }
+        assertEquals(TriggerKind.TOPIC, TriggerDetector.detect("We decided to buy 40 seats"))
+    }
+
+    @Test fun explicitLookupCanTriggerWithoutPunctuation() {
+        assertEquals(TriggerKind.QUESTION, TriggerDetector.detect("please search the web for Apollo 11"))
+        assertEquals(TriggerKind.QUESTION, TriggerDetector.detect("搜索一下登月日期"))
+        assertNull(TriggerDetector.detect("I will look up the calendar"))
+    }
+
+    @Test fun questionsSurviveSpokenLeadInsAndMissingPunctuation() {
+        listOf(
+            "okay so can we still launch on Friday", "then what’s our next step",
+            "the dates changed so who owns the handover", "well do we have approval",
+            "remind me what we agreed last time", "is the audit complete",
+            "whats the current deadline", "whos responsible for sign off",
+            "我们应该怎么处理", "现在能上线吗", "boleh kita teruskan esok",
+            "apa langkah seterusnya", "நாளை தொடங்க முடியுமா"
+        ).forEach { assertEquals(it, TriggerKind.QUESTION, TriggerDetector.detect(it)) }
+    }
+
+    @Test fun decisionsAndObstaclesAreTopicsEvenWithoutAProductKeyword() {
+        listOf(
+            "we’ve decided to postpone the launch", "lets go with the second option",
+            "we need to choose between Monday and Tuesday", "we are stuck waiting for sign off",
+            "but we’re still blocked on the audit", "we can’t ship until legal signs off",
+            "the problem is we are missing approval", "发布还在等审批",
+            "kita masih menunggu kelulusan", "ஒப்புதலுக்காக காத்திருக்கிறோம்"
+        ).forEach { assertEquals(it, TriggerKind.TOPIC, TriggerDetector.detect(it)) }
+        assertEquals(false, TriggerDetector.asksQuestion("lets go with the second option"))
+        assertEquals(true, TriggerDetector.isDecision("we’ve decided to postpone the launch"))
+        assertEquals(true, TriggerDetector.isTension("we are blocked on sign off"))
+    }
+
+    @Test fun challengesAreClaimsButCasualSpeechAndSubstringMatchesStayQuiet() {
+        assertEquals(TriggerKind.CLAIM, TriggerDetector.detect("I don’t agree with that estimate"))
+        assertEquals(TriggerKind.CLAIM, TriggerDetector.detect("我不同意这个结论"))
+        listOf("okay so thanks", "her debut went well", "we unblocked the build",
+            "we are not blocked anymore", "we met yesterday and will meet again",
+            "I know how to do it", "we were waiting for the bus", "好的", "baik", "சரி")
+            .forEach { assertNull(it, TriggerDetector.detect(it)) }
+    }
+
+    @Test fun recentAndProposedDecisionsStayDistinctFromRequestsForPastFacts() {
+        listOf("we have decided to ship on Thursday", "we need to decide today").forEach {
+            assertEquals(it, TriggerKind.TOPIC, TriggerDetector.detect(it))
+            assertEquals(it, false, TriggerDetector.asksQuestion(it))
+        }
+        assertEquals(false, TriggerDetector.isDecision("what was the date we agreed on"))
+    }
+
     @Test fun decisionsRequireAWholeMarkerNotAnEnglishSubstring() {
         assertEquals(false, TriggerDetector.isDecision("Her decision isn’t final yet"))
         assertEquals(false, TriggerDetector.isDecision("They disagreed on packaging"))

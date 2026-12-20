@@ -7,21 +7,25 @@ import com.kiku.core.SlotName
 import com.kiku.pipeline.model.CataloguePack
 import com.kiku.pipeline.model.KikuCatalogue
 import com.kiku.pipeline.model.ModelArtifact
+import com.kiku.pipeline.model.ModelPack
+import com.kiku.pipeline.model.ModelRuntime
 import com.kiku.pipeline.model.VoxNexusDownload
 
 /** APK editions have their own application IDs and store. Never repoint a network pin at different bytes. */
 internal object OfflineSpeech {
     val bundled = BuildConfig.OFFLINE_EDITION.isNotEmpty()
+    val privateFull = BuildConfig.OFFLINE_EDITION == "full" && !BuildConfig.PUBLIC_BUNDLE
+    const val SCICOM_LIVE = "live-scicom-640ms-int8"
     private const val W8 = "2fb0bc876814f7c3d97a330b96a2dfaf1ef0d2772d93d8546e63cb15ef39aa31"
     private const val FAST = "69d055ac85b2f9238d96f86866cc81da75b98f8ecf8e95159504838c688c016c"
     private const val DIARIZEN = "85ea7339fde270aa7ae736de4ff55cf64e81dccadef6bd588e57d85ede343fa7"
 
-    fun packs(full: Boolean): List<CataloguePack> {
+    fun packs(full: Boolean, publicBundle: Boolean = false): List<CataloguePack> {
+        if (publicBundle) return publicPacks()
         val selected = listOf("vad-silero-v5", "speaker-campplus-zh-en", KikuCatalogue.VERIFIED_FINAL,
-            VoxNexusDownload.PACK_ID) + if (full) listOf("notes-qwen3.5-0.8b-q4", "embedding-embeddinggemma-2-q8")
-            else emptyList()
-        return selected.map { id ->
-            val entry = KikuCatalogue.packs.single { it.pack.id == id }.copy(defaultForSlot = true)
+            VoxNexusDownload.PACK_ID) + if (full) listOf("notes-qwen3.5-0.8b-q4") else emptyList()
+        val packs = selected.map { id ->
+            val entry = bundledDefault(id)
             val pack = entry.pack
             when (id) {
                 VoxNexusDownload.PACK_ID -> entry.copy(
@@ -50,6 +54,58 @@ internal object OfflineSpeech {
                 else -> entry
             }
         }
+        return if (full) packs + fullEmbedding() else packs
+    }
+
+    private fun bundledDefault(id: String) =
+        KikuCatalogue.packs.single { it.pack.id == id }.copy(defaultForSlot = true)
+
+    /** Only the Scicom route is bundled. Keep its pins, not the router or its gated dependencies. */
+    private fun publicPacks(): List<CataloguePack> {
+        val routed = bundledDefault(VoxNexusDownload.PACK_ID)
+        val scicom = routed.pack.copy(
+            id = SCICOM_LIVE, displayName = "Live ASR — Scicom 640 ms",
+            runtime = ModelRuntime.SHERPA_STREAMING_TRANSDUCER,
+            artifacts = routed.pack.artifacts.filter { it.name.startsWith("sg-") }
+                .map { it.copy(name = it.name.removePrefix("sg-")) },
+            description = "On-device streaming recognition for English, Mandarin, Malay and Tamil."
+        )
+        val final = bundledDefault(KikuCatalogue.REGIONAL_FINAL)
+        return listOf(
+            bundledDefault("vad-silero-v5"),
+            routed.copy(pack = scicom),
+            final.copy(pack = final.pack.copy(description = "Refines the transcript on this device after recording.")),
+            bundledDefault("diarization-wespeaker-pyannote"),
+            bundledDefault("speaker-embedding-wespeaker"),
+            bundledDefault("notes-qwen3.5-0.8b-q4"),
+            fullEmbedding()
+        )
+    }
+
+    // The store and vector cache both key on deliverable ID. Never reuse Q8 bytes or vectors for Q4.
+    private fun fullEmbedding(): CataloguePack {
+        val name = "embeddinggemma-2.Q4_K_M.gguf"
+        val model = Deliverable(
+            id = "embeddinggemma-2-text-q4-k-m-gguf", displayName = "EmbeddingGemma 2 text Q4_K_M (llama.cpp)",
+            slot = SlotName.EMBEDDING,
+            pinnedUrl = "https://huggingface.co/prithivMLmods/EmbeddingGemma-2-GGUF/resolve/" +
+                "ca17235333e975cb5044987c18316b83258b57e4/$name",
+            sha256 = "b4cbc2f1035be555f2a98fdf93fe707d5cca75c8b94a30841199ca6de2f465bb",
+            downloadBytes = 181_694_752, residentBytes = 400_000_000,
+            licence = Licence.APACHE_2, licenceCheckedOn = "2026-12-20",
+            credit = "EmbeddingGemma 2 by Google (Apache-2.0); GGUF Q4_K_M by prithivMLmods.",
+            evidence = "docs/adr/0038-full-embedding.md"
+        )
+        return CataloguePack(
+            pack = ModelPack(
+                id = "embedding-embeddinggemma-2-q4-k-m", displayName = "Embeddings — EmbeddingGemma 2 Q4_K_M",
+                slot = SlotName.EMBEDDING, runtime = ModelRuntime.LLAMA_GGUF,
+                artifacts = listOf(ModelArtifact(name, model)),
+                description = "Local semantic search. Keyword search remains available without vectors."
+            ),
+            defaultForSlot = true,
+            residentBasis = "Rounded up from the largest sampled PSS increase after ten documents (347,790 KiB)."
+        )
     }
 
     private const val YAMNET_CREDIT = "Google MediaPipe YAMNet v1, unmodified. Apache-2.0. " +

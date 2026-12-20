@@ -104,11 +104,14 @@ class NotesGenerator(
         var completed = 0
         var calls = 0
         var tokens = 0
+        val extractive = rung.useExtraction(template)
         for (chunk in chunks) {
-            val request = if (rung.external) {
-                ExternalNotes.request(template, chunk, participants, maxTokensPerChunk, deadlineMsPerChunk)
-            } else {
-                NotesFormatting.localRequest(
+            val request = when {
+                extractive -> ExtractiveNotes.request(chunk, myNotes, maxTokensPerChunk, deadlineMsPerChunk)
+                rung.external -> ExternalNotes.request(
+                    template, chunk, participants, maxTokensPerChunk, deadlineMsPerChunk
+                )
+                else -> NotesFormatting.localRequest(
                     template, chunk, participants, myNotes, rung.generator.supportsGrammar,
                     maxTokensPerChunk, deadlineMsPerChunk
                 )
@@ -125,10 +128,11 @@ class NotesGenerator(
             if (terminalFailure != null) {
                 return RungRun(completed = completed, calls = calls, tokens = tokens, failure = terminalFailure)
             }
-            val parsed = if (rung.external) {
-                ExternalNotes.parse(generated.text, template, chunk, participants)
-            } else {
-                NotesParser.parse(generated.text, template, chunk.associate { it.id to it.startMs }, participants)
+            val text = generated.text
+            val parsed = when {
+                extractive -> ExtractiveNotes.parse(text, chunk, participants)
+                rung.external -> ExternalNotes.parse(text, template, chunk, participants)
+                else -> NotesParser.parse(text, template, chunk.associate { it.id to it.startMs }, participants)
             }
             when (parsed) {
                 is ParsedNotes.Malformed -> return RungRun(
@@ -146,8 +150,7 @@ class NotesGenerator(
         }
         val merged = mergeSections(template, sections)
         val withEdits = NoteVersionMerger.mergeSections(previous, merged)
-        val bullets = withEdits.flatMap { it.bullets }
-        if (bullets.isEmpty()) {
+        if (withEdits.all { it.bullets.isEmpty() }) {
             return RungRun(
                 completed = completed, calls = calls, tokens = tokens,
                 failure = NotesFailure(NotesFailurePhase.EMPTY_OUTPUT, "no_usable_bullets")
@@ -158,9 +161,7 @@ class NotesGenerator(
             sections = withEdits,
             metadata = NotesMetadata.merge(metadata),
             actionItems = NoteVersionMerger.mergeActions(previous, previousActionItems, actions),
-            completed = completed,
-            calls = calls,
-            tokens = tokens
+            completed = completed, calls = calls, tokens = tokens
         )
     }
 
@@ -179,7 +180,7 @@ class NotesGenerator(
         val version = NoteVersion(
             templateId = template.id,
             generatedAtMs = clock(),
-            engine = rung.engineId,
+            engine = if (rung.useExtraction(template)) "${rung.engineId}/extractive" else rung.engineId,
             bullets = run.sections.flatMap { it.bullets },
             afterMyNotesEdit = !rung.external && myNotes.isNotBlank(),
             actionItems = run.actionItems,
@@ -194,7 +195,7 @@ class NotesGenerator(
             attempts = attempts
         )
         return NotesResult(
-            outcome = NotesOutcome.Generated(rung.engineId),
+            outcome = NotesOutcome.Generated(version.engine),
             version = version,
             sections = run.sections,
             myNotes = myNotes,

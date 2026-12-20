@@ -12,6 +12,11 @@ interface TextEmbedder : AutoCloseable {
     /** Deliverable id and quantization, used to invalidate cached vectors when the model changes. */
     val modelId: String
 
+    /** Hosted encoders can exclude file paths and distinguish documents from questions, even batches of one. */
+    fun documentInput(chunk: KnowledgeChunk): String = chunk.embeddingText
+
+    suspend fun embedQuery(query: String): FloatArray? = embed(listOf(query)).firstOrNull()
+
     /** One vector per input, in input order. Implementations must return [texts].size elements. */
     suspend fun embed(texts: List<String>): List<FloatArray?>
 

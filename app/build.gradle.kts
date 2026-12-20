@@ -6,7 +6,14 @@ plugins {
 
 val kikuAbis: List<String> = (providers.gradleProperty("kiku.abis").orNull ?: "arm64-v8a")
     .split(',').map(String::trim).filter(String::isNotEmpty)
-val offline = providers.gradleProperty("kiku.offline").orNull.orEmpty()
+val publicBundle = providers.gradleProperty("kiku.publicBundle").orNull == "true"
+if (publicBundle) {
+    require(listOf("kiku.localPreview", "kiku.environmentAssets", "kiku.offline", "kiku.xasrDiagnostic",
+        "kiku.untrimmedPlaybackDiagnostic").none { providers.gradleProperty(it).isPresent }) {
+        "The GitHub release cannot use private model sets, diagnostics or preview signing"
+    }
+}
+val offline = if (publicBundle) "full" else providers.gradleProperty("kiku.offline").orNull.orEmpty()
 require(offline in listOf("", "speech", "full")) { "Choose speech or full for kiku.offline" }
 if (offline.isNotEmpty()) {
     require(kikuAbis == listOf("arm64-v8a") && providers.gradleProperty("kiku.specialists").orNull != "false")
@@ -14,6 +21,11 @@ if (offline.isNotEmpty()) {
         "The full edition requires -Pkiku.native=true for local notes and search"
     }
 }
+val audioQuality = offline == "full" && providers.gradleProperty("kiku.environmentAssets").orNull?.let { root ->
+    listOf("dpdfnet2", "nearfield_v5", "frcrn_se_16k", "flatsepreformer").all {
+        file(root).resolve("environment/$it.onnx").isFile
+    }
+} == true
 val xasrDiagnostic = providers.gradleProperty("kiku.xasrDiagnostic").orNull?.toBoolean() == true
 val untrimmedPlaybackDiagnostic = providers.gradleProperty("kiku.untrimmedPlaybackDiagnostic").orNull == "true"
 check(!xasrDiagnostic || kikuAbis == listOf("arm64-v8a")) {
@@ -27,17 +39,15 @@ android {
     defaultConfig {
         applicationId = "com.kiku.app"
         buildConfigField("String", "OFFLINE_EDITION", "\"" + offline + "\"")
-        if (offline.isNotEmpty()) applicationIdSuffix = ".offline.$offline"
-        manifestPlaceholders["kikuLabel"] = when (offline) {
-            "speech" -> "Kiku Speech"
-            "full" -> "Kiku Offline"
-            else -> "Kiku"
-        }
+        buildConfigField("boolean", "AUDIO_QUALITY", audioQuality.toString())
+        buildConfigField("boolean", "PUBLIC_BUNDLE", publicBundle.toString())
+        if (!publicBundle && offline.isNotEmpty()) applicationIdSuffix = ".offline.$offline"
+        manifestPlaceholders["kikuLabel"] = "Kiku"
         // Android 12: AudioPlaybackCapture is mature and AudioRecordingCallback UIDs exist (ADR-0003, ADR-0017).
         minSdk = 31
         targetSdk = 36
-        versionCode = (findProperty("kiku.versionCode") as String?)?.toInt() ?: 1
-        versionName = findProperty("kiku.versionName") as String? ?: "0.1.0"
+        versionCode = (findProperty("kiku.versionCode") as String?)?.toInt() ?: 9
+        versionName = findProperty("kiku.versionName") as String? ?: "0.1.8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "UNTRIMMED_PLAYBACK_DIAGNOSTIC", "false")
         // arm64 by default: the vendored sherpa-onnx AAR ships arm64-v8a alone (ADR-0011), so a 32-bit APK could
@@ -48,9 +58,18 @@ android {
 
     if (offline.isNotEmpty()) {
         val staged = file(providers.gradleProperty("kiku.offlineAssets").get())
-        require(staged.resolve("kiku").isDirectory) { "Run scripts/package_offline.py before building" }
+        require(staged.resolve("kiku").isDirectory) { "Stage the matching Kiku model assets first" }
+        if (publicBundle) require(staged.list()?.toSet() == setOf(
+            "kiku", "Kiku-models.txt", "Apache-2.0.txt", "model-sources.json"
+        )) { "Use a clean directory from scripts/package_public.py" }
         sourceSets.getByName("main").assets.srcDir(staged)
         androidResources.noCompress += "bin"
+        providers.gradleProperty("kiku.environmentAssets").orNull?.let { source ->
+            require(file(source).resolve("environment/dpdfnet2.onnx").isFile) { "Missing environment model" }
+            sourceSets.getByName("main").assets.srcDir(file(source))
+            if (audioQuality) sourceSets.getByName("main").assets.srcDir(rootProject.file("scripts/licenses/quality"))
+            androidResources.noCompress += "onnx"
+        }
     }
 
     buildTypes {

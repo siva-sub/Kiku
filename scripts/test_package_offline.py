@@ -7,7 +7,26 @@ import pytest
 import package_offline as offline
 
 
-@pytest.mark.parametrize("full,count,size", [(False, 32, 899_069_504), (True, 34, 1_741_442_080)])
+def test_android_brand_is_independent_of_model_source():
+    module = Path(__file__).resolve().parents[1] / "app"
+    manifest = (module / "src/main/AndroidManifest.xml").read_text()
+    assert 'android:label="${kikuLabel}"' in manifest
+    labels = [line.strip() for line in (module / "build.gradle.kts").read_text().splitlines()
+              if 'manifestPlaceholders["kikuLabel"]' in line]
+    assert labels == ['manifestPlaceholders["kikuLabel"] = "Kiku"']
+
+def test_only_full_includes_the_q4_embedding_and_never_the_downloadable_q8():
+    def embeddings(full):
+        return {k: v for k, v in offline.pins(full).items() if k.startswith("notes/embeddinggemma")}
+
+    assert embeddings(False) == {}
+    assert embeddings(True) == {
+        "notes/embeddinggemma-2.Q4_K_M.gguf": (
+            "b4cbc2f1035be555f2a98fdf93fe707d5cca75c8b94a30841199ca6de2f465bb", 181_694_752),
+    }
+
+
+@pytest.mark.parametrize("full,count,size", [(False, 32, 899_069_504), (True, 34, 1_613_281_376)])
 def test_both_editions_include_only_the_pinned_playback_models(full, count, size):
     pins = offline.pins(full)
     assert {name: pin for name, pin in pins.items() if name.startswith(("aed/", "ser/"))} == {

@@ -12,7 +12,6 @@ import com.kiku.pipeline.gateway.Role
 import com.kiku.pipeline.gateway.ThinkingLevel
 import com.kiku.pipeline.gateway.ThinkingOverride
 import com.kiku.pipeline.query.GroundedQueryEngine
-import com.kiku.pipeline.query.QueryBudget
 import com.kiku.pipeline.query.QueryContext
 import com.kiku.pipeline.query.QueryIntent
 import com.kiku.pipeline.query.QueryOutcome
@@ -22,6 +21,9 @@ import com.kiku.pipeline.query.suggestionTranscriptBytes
 import com.kiku.pipeline.suggest.FeedbackPolicy
 import com.kiku.pipeline.suggest.LiveSuggestionEngine
 import com.kiku.pipeline.suggest.SuggestionAngle
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineStart
@@ -30,9 +32,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The reader's ASK path (ADR-0023): retrieval, grounded generation, a cited answer or an explicit
@@ -125,14 +124,17 @@ internal class AssistantQuery(
             }
             val askWindow = TranscriptWindow().apply { putAll(transcript) }
             val requestWindow = askWindow.recent(if (askTarget.isLive) LIVE_WINDOW else ASK_WINDOW)
-            val primary = runQuery(askTarget, question, requestWindow, askWindow, forceOnDevice = false)
-            render(run, fallbackIfNeeded(askTarget, question, requestWindow, askWindow, primary))
+            suspend fun answer() {
+                val primary = runQuery(askTarget, question, requestWindow, askWindow, forceOnDevice = false)
+                render(run, fallbackIfNeeded(askTarget, question, requestWindow, askWindow, primary))
+            }
+            if (askTarget.isLive) answer() else env.withModelStage(ModelStage.QUERY) {
+                try { answer() } finally { texts.releaseQuery(askTarget.sessionId) }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             publish(run) { it.copy(queryMessage = "Question failed: ${error.describe()}") }
-        } finally {
-            if (runs.get() == run && !askTarget.isLive) texts.releaseQuery(askTarget.sessionId)
         }
     }
 
@@ -144,14 +146,22 @@ internal class AssistantQuery(
         forceOnDevice: Boolean
     ): QueryOutcome = gate.withLock {
         val sessionId = askTarget.sessionId
+        val live = liveFor(sessionId)
+        if (askTarget.isLive && (target() != askTarget || live == null)) {
+            return@withLock QueryOutcome.Unavailable("Live assistance is paused")
+        }
         val turns = askWindow.access().byIds(requestWindow)
         val estimate = question.toByteArray().size + suggestionTranscriptBytes(turns)
-        val budget = if (forceOnDevice) QueryBudget()
+        val budget = if (forceOnDevice) suggestionBudget(false, ThinkingLevel.OFF, automatic = false)
         else providers.prepareSuggestions(sessionId, estimate, automatic = false)
             ?: return@withLock QueryOutcome.Unavailable("Cloud sharing was not approved for this meeting")
-        val evidence = MeetingEvidence(sessionId, turns, knowledge.retriever(sessionId, live = askTarget.isLive))
+        val base = knowledge.retriever(sessionId, live = askTarget.isLive)
+        val sources = if (askTarget.isLive && !forceOnDevice) {
+            val ranked = knowledge.voyage.augment(sessionId, question, base)
+            providers.web.augment(sessionId, ranked, automatic = false)
+        } else base
+        val evidence = MeetingEvidence(sessionId, turns, sources)
         val generator = texts.queryGenerator(sessionId, forceOnDevice)
-        val live = liveFor(sessionId)
         val policy = policyFor(sessionId, askTarget.isLive)
         val engine = GroundedQueryEngine(
             retriever = evidence, generator = generator, transcript = evidence, budget = budget,

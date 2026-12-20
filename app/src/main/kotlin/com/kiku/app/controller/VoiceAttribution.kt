@@ -36,11 +36,14 @@ internal class VoiceAttribution(
         val decision by lazy(LazyThreadSafetyMode.NONE, decide)
     }
 
+    /** Null delegates to classic attribution, which may read the original microphone span. */
     suspend fun routed(segment: LiveSegment): Routed? {
         if (segment.unresolvedOverlap) return Routed { RoutedVoices.Decision(SpeakerLabel.Overlap) }
-        if (segment.span.boundaryOrigin != AsrAudioRouting.VAD_GATED) return Routed { fallback(segment) }
+        if (segment.voiceMatchingBlocked || segment.span.boundaryOrigin != AsrAudioRouting.VAD_GATED) {
+            return Routed { fallback(segment) }
+        }
         val audio = segment.voicedAudio
-        if (audio == null && segment.sourceIndex == null) return null
+        if (segment.needsClassicAttribution()) return null
         val span = segment.span
         if (matcher == null || audio == null || segment.text.isBlank()) {
             return Routed { fallback(segment) }
@@ -62,7 +65,7 @@ internal class VoiceAttribution(
         return Routed(owner) {
             val result = tracks.route(span.id, span.stream, embedding, speechMs, span.startMs, span.endMs, current)
             updateOffers(result, segment, matcher.modelId, embedding, speechMs)
-            if (result.label == SpeakerLabel.Unknown) fallback(segment) else result
+            result
         }
     }
 
@@ -81,7 +84,7 @@ internal class VoiceAttribution(
     private suspend fun isolatedEmbedding(
         active: SpeakerIdentifier, audio: FloatArray, voicedSamples: Int
     ): FloatArray? {
-        if (audio.size < 24_000 || audio.size != voicedSamples || !EnrolmentQuality.clean(audio)) return null
+        if (audio.size < MIN_VOICE_SAMPLES || audio.size != voicedSamples || !EnrolmentQuality.clean(audio)) return null
         return try {
             active.embed(audio)
         } catch (cancelled: CancellationException) {
@@ -91,17 +94,25 @@ internal class VoiceAttribution(
         }
     }
 
-    private fun fallback(segment: LiveSegment) = RoutedVoices.Decision(
-        if (segment.sourceIndex != null) tracks.anonymous(segment.span.stream) else SpeakerLabel.Unknown
-    )
+    private fun LiveSegment.needsClassicAttribution() =
+        voicedAudio == null && sourceIndex == null && !anonymousPrimary
+
+    private fun fallback(segment: LiveSegment): RoutedVoices.Decision {
+        // Keep distinct labels for full separated lanes barred from biometric use. Short replies and
+        // failed embeddings provide no stable identity, and separator indices may swap at every turn.
+        val lane = segment.voiceMatchingBlocked && segment.sourceIndex != null && segment.text.isNotBlank() &&
+            segment.span.voicedSamples >= MIN_VOICE_SAMPLES
+        return RoutedVoices.Decision(if (lane) tracks.anonymous(segment.span.stream) else SpeakerLabel.Unknown)
+    }
 
     fun discard(id: String) = tracks.discard(id)
 
     suspend fun owner(samples: FloatArray): LiveOwnerDecision {
-        val selected = known.singleOrNull { it.profile.isOwner }?.person
+        val gallery = known
+        val selected = gallery.singleOrNull { it.profile.isOwner }?.person
         val uncertain = LiveOwnerDecision(OwnerMatch.Uncertain(0.0), selected)
         val active = matcher ?: return uncertain
-        if (known.none { it.profile.isOwner } || samples.size < 24_000) return uncertain
+        if (gallery.none { it.profile.isOwner } || samples.size < MIN_VOICE_SAMPLES) return uncertain
         val embedding = active.embed(samples)
         val current = known
         // The decision carries its identity: a subsequent switch cannot reuse an old owner score.
@@ -142,6 +153,8 @@ internal class VoiceAttribution(
     override fun close() { matcher?.close(); lease?.close() }
 
     companion object {
+        private const val MIN_VOICE_SAMPLES = 24_000
+
         @Suppress("TooGenericExceptionCaught") // a native load failure is rethrown unchanged after cleanup
         suspend fun open(env: AppEnvironment, trackAnonymous: Boolean = false): VoiceAttribution {
             val all = env.voices.all()

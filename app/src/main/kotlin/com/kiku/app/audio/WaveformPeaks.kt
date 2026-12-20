@@ -5,8 +5,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 
-internal interface WindowPcm {
+internal interface DecodedPcm {
+    fun begin(durationUs: Long, channels: Int) = Unit
     fun add(data: ByteBuffer, atUs: Long, rate: Int, channels: Int, encoding: Int)
+}
+
+internal interface WindowPcm : DecodedPcm {
     fun finish(): FloatArray?
 }
 

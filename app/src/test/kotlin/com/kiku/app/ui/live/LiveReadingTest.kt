@@ -3,6 +3,7 @@ package com.kiku.app.ui.live
 import com.kiku.app.controller.AppSnapshot
 import com.kiku.app.controller.commitSpeech
 import com.kiku.app.controller.previewSpeech
+import com.kiku.app.controller.reconcileSpeech
 import com.kiku.app.controller.showProgress
 import com.kiku.pipeline.asr.SpeechProgress
 import com.kiku.pipeline.asr.SpeechStage
@@ -13,11 +14,58 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LiveReadingTest {
+    @Test fun revisingOneSourceDoesNotChangeTheOtherOrAppendAnExtraDraft() {
+        val active = AppSnapshot().previewSpeech(Stream.ME, "s/me/0", "One")
+            .previewSpeech(Stream.THEM, "s/them/0", "Two")
+            .previewSpeech(Stream.ME, "s/me/0", "Revised")
+        assertEquals(mapOf(Stream.ME to "Revised", Stream.THEM to "Two"),
+            active.speechDrafts.mapValues { it.value.text })
+        assertEquals(emptyList<Utterance>(), active.transcript)
+        val next = active.previewSpeech(Stream.ME, "s/me/1", "New")
+            .previewSpeech(Stream.ME, "s/me/0", "")
+            .commitSpeech(emptyList(), "s/me/0/source-0/me/0")
+        assertEquals("New", next.speechDrafts.getValue(Stream.ME).text)
+        assertEquals("Two", next.speechDrafts.getValue(Stream.THEM).text)
+    }
+
+    @Test fun changingSessionOrClearingProvisionalSpeechForgetsBothSources() {
+        val active = AppSnapshot(liveSessionId = "s").previewSpeech(Stream.ME, "s/me/0", "One")
+            .previewSpeech(Stream.THEM, "s/them/0", "Two")
+        assertEquals(active, active.reconcileSpeech("s"))
+        val reset = active.copy(provisional = "").reconcileSpeech("s")
+        val next = active.copy(liveSessionId = "other").reconcileSpeech("s")
+        for (snapshot in listOf(reset, next)) {
+            assertEquals(0, snapshot.speechDrafts.size)
+            assertEquals(null, snapshot.provisionalId)
+            assertEquals("", snapshot.provisional)
+        }
+    }
+
+    @Test fun finishingPlaybackRestoresTheStillSpeakingMicrophone() {
+        val active = AppSnapshot().previewSpeech(Stream.ME, "s/me/0", "Local draft")
+            .previewSpeech(Stream.THEM, "s/them/0", "Playback draft")
+        val remote = line("s/them/0/turn-1", 0)
+        val committed = active.commitSpeech(listOf(remote), remote.id)
+        assertEquals("Local draft", committed.provisional)
+        assertEquals("s/me/0", committed.provisionalId)
+        assertEquals(listOf(remote), committed.transcript)
+        assertEquals("Local draft", active.previewSpeech(Stream.THEM, "s/them/0", "").provisional)
+    }
+
+    @Test fun sealingTheOlderDraftRetainsItsOwnWordsAndLeavesTheOtherDraftVisible() {
+        val active = AppSnapshot().previewSpeech(Stream.ME, "s/me/0", "Local draft")
+            .previewSpeech(Stream.THEM, "s/them/0", "Playback draft")
+        val checking = active.showProgress(SpeechProgress("s/me/0", 0, "", SpeechStage.CHECKING))
+        assertEquals("Local draft", checking.pendingSpeech.single().text)
+        assertEquals("Playback draft", checking.provisional)
+        assertEquals("", checking.previewSpeech(Stream.THEM, "s/them/0", "").provisional)
+    }
+
     @Test fun overlapProgressFollowsOneSegmentWithoutSwallowingTheNextDraft() {
         val step = SpeechProgress("s/1", 900, "Wait", SpeechStage.CHECKING)
-        val a = AppSnapshot().previewSpeech("s/1", "Wait").showProgress(step)
+        val a = AppSnapshot().previewSpeech(Stream.THEM, "s/1", "Wait").showProgress(step)
         assertEquals("", a.provisional)
-        val b = a.previewSpeech("s/2", "Then").showProgress(step.copy(stage = SpeechStage.RETRYING))
+        val b = a.previewSpeech(Stream.THEM, "s/2", "Then").showProgress(step.copy(stage = SpeechStage.RETRYING))
         assertEquals(SpeechStage.RETRYING, b.pendingSpeech.single().stage)
         val c = b.commitSpeech(listOf(line("s/1/source-0/1", 900)), "s/1/source-0/1")
         assertEquals(emptyList<SpeechProgress>(), c.pendingSpeech)
@@ -72,14 +120,14 @@ class LiveReadingTest {
     }
 
     @Test fun delayedTurnsAndBlankOtherStreamCannotEraseANewerDraft() {
-        val state = AppSnapshot().previewSpeech("s/me/9", "fourteen")
-            .previewSpeech("s/me/9", "four").previewSpeech("s/them/10", "")
+        val state = AppSnapshot().previewSpeech(Stream.ME, "s/me/9", "fourteen")
+            .previewSpeech(Stream.ME, "s/me/9", "four").previewSpeech(Stream.THEM, "s/them/10", "")
         assertEquals("four", state.provisional)
         val late = line("s/me/3", 0)
         val current = line("s/me/9/source-0", 1_000)
         val after = state.commitSpeech(listOf(late), late.id)
         assertEquals("four", after.provisional)
         assertEquals("", after.commitSpeech(listOf(late, current), current.id).provisional)
-        assertEquals("", state.previewSpeech("s/me/9", "").provisional)
+        assertEquals("", state.previewSpeech(Stream.ME, "s/me/9", "").provisional)
     }
 }

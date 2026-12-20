@@ -11,15 +11,18 @@ import com.kiku.pipeline.model.ModelRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 
+private val AppSnapshot.canPreloadSpeech: Boolean
+    get() = !importingAudio && !reprocessing && modelChecks.runningPackId == null
+
 /** No capture, speaker identification or network contact. Open only the shared multilingual recognizer. */
 internal fun AppEnvironment.warmSpeech(): Deferred<Boolean>? {
     val state = snapshot.value
-    if (state.importingAudio || state.reprocessing || RuntimeBudget.anyCaptureActive(this)) return null
-    if (state.modelChecks.runningPackId != null) return null
+    if (!state.canPreloadSpeech) return null
+    if (state.recordOnly || RuntimeBudget.anyCaptureActive(this)) return null
     if (gateway.selected(Role.ASR).providerClass != ProviderClass.ON_DEVICE) return null
     val pack = selectedPack(SlotName.LIVE_ASR) ?: return null
     if (pack.runtime != ModelRuntime.SHERPA_ROUTED_TRANSDUCER) return null
-    return speechStandby.begin(pack.id) { tryWarmSpeech(pack) }
+    return modelLane.whenIdle { speechStandby.begin(pack.id) { tryWarmSpeech(pack) } }
 }
 
 @Suppress("TooGenericExceptionCaught") // Speculation only. Normal live startup reports actionable load errors.
@@ -44,12 +47,12 @@ private suspend fun AppEnvironment.tryWarmSpeech(pack: ModelPack): WarmSpeech? {
     } catch (_: Exception) {
         return null
     } finally {
-        if (!ready) {
-            root?.close()
-            lease?.close()
-            reservation?.close()
-        }
+        if (!ready) releaseWarm(reservation, lease, root)
     }
+}
+
+private fun releaseWarm(reservation: ModelReservation?, lease: ModelPackLease?, root: SpecialistAsr?) {
+    reservation.use { lease.use { root?.close() } }
 }
 
 internal class WarmSpeech(
@@ -60,8 +63,6 @@ internal class WarmSpeech(
         if (lease.pack == active.pack && lease.files == active.files) recognizer.fork() else null
 
     override fun close() {
-        recognizer.close()
-        lease.close()
-        reservation.close()
+        releaseWarm(reservation, lease, recognizer)
     }
 }

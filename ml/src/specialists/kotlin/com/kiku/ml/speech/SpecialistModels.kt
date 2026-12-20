@@ -59,32 +59,35 @@ object SpecialistModels {
         }
     )
 
+    fun screening(files: Map<String, File>, warn: (String) -> Unit): OverlapReplay {
+        val detector = lazy { OverlapDetector(files.getValue("overlap.onnx"), false) }
+        return OverlapReplay.screenOnly({ detector.value.classify(it) }, warn) {
+            if (detector.isInitialized()) detector.value.close()
+        }
+    }
+
     fun overlap(
         files: Map<String, File>, vad: SileroVad, retryNearMiss: Boolean = false,
-        fastModel: File? = null, warn: (String) -> Unit
+        fastModel: File? = null, qualityModel: File? = null, warn: (String) -> Unit
     ): OverlapReplay {
         val detector = lazy { OverlapDetector(files.getValue("overlap.onnx"), retryNearMiss) }
-        val separator = lazy { SepFormer(files.getValue("sepformer_int8.onnx")) }
-        val fast = fastModel?.let(::FastSeparator)
+        val separators = ReplaySeparators()
         val diarizen = if (fastModel != null) files["diarizen.onnx"]?.let { DiariZenDetector(it, warn) } else null
         return OverlapReplay(
             detect = { detector.value.classify(it) },
-            separate = { separator.value.separate(it) },
+            separate = separators.route { SepFormer(files.getValue("sepformer_int8.onnx")) },
             voice = { vad.apply { reset() } },
             warn = warn,
             release = {
-                fast.use {
+                separators.use {
                     diarizen.use {
-                        try {
-                            if (separator.isInitialized()) separator.value.close()
-                        } finally {
-                            if (detector.isInitialized()) detector.value.close()
-                        }
+                        if (detector.isInitialized()) detector.value.close()
                     }
                 }
             },
-            fastSeparate = fast?.let { it::separate },
-            diarizen = diarizen?.let { it::detect }
+            fastSeparate = separators.short(fastModel, ::FastSeparator),
+            diarizen = diarizen?.let { it::detect },
+            qualitySeparate = separators.short(qualityModel, ::QualitySeparator)
         )
     }
 }

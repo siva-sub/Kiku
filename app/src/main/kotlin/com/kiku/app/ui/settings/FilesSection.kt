@@ -26,8 +26,11 @@ import com.kiku.app.ui.KikuTheme
 import com.kiku.app.ui.components.QuietDivider
 import com.kiku.app.ui.components.QuietPrimaryButton
 import com.kiku.app.ui.components.QuietSecondaryButton
+import com.kiku.app.ui.components.VoyageConsent
+import com.kiku.app.ui.components.VoyagePermission
 import com.kiku.app.ui.now.rememberAudioPicker
 import com.kiku.app.ui.providerClassLabel
+import com.kiku.core.SessionPhase
 import com.kiku.pipeline.gateway.ProviderClass
 import com.kiku.pipeline.gateway.Role
 import com.kiku.pipeline.gateway.speechEndpoint
@@ -42,6 +45,8 @@ fun FilesSection(
     onChooseKnowledgeFolder: (Uri) -> Unit,
     onChooseNotesFolder: (Uri) -> Unit,
     onImportMeeting: (Uri) -> Unit,
+    onRefreshKnowledge: () -> Unit,
+    onIndexWithVoyage: (String?) -> Unit,
     onExport: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -54,7 +59,7 @@ fun FilesSection(
     }
 
     val knowledgeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.takeIf { snapshot.aiEnabled }?.let {
+        uri?.takeIf { snapshot.canUpdateKnowledge() }?.let {
             persist(it)
             onChooseKnowledgeFolder(it)
         }
@@ -76,7 +81,7 @@ fun FilesSection(
         modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
     )
     if (snapshot.aiEnabled) {
-        KnowledgeCard(snapshot.kbStatus) { knowledgeLauncher.launch(null) }
+        KnowledgeCard(snapshot, onRefreshKnowledge, onIndexWithVoyage) { knowledgeLauncher.launch(null) }
         Spacer(Modifier.height(12.dp))
     }
     NotesFolderCard(notesFolderName) { notesLauncher.launch(null) }
@@ -88,17 +93,51 @@ fun FilesSection(
     ExportCard(snapshot.document, onExport)
 }
 
+private fun AppSnapshot.canUpdateKnowledge(): Boolean = aiEnabled && !voyageIndexing &&
+    liveSessionId == null && enrolment == null && !importingAudio &&
+    (phase == SessionPhase.IDLE || phase == SessionPhase.DONE || phase == SessionPhase.FAILED)
+
 @Composable
-private fun KnowledgeCard(status: String, onChoose: () -> Unit) {
+private fun KnowledgeCard(
+    state: AppSnapshot, onRefresh: () -> Unit, onIndex: (String?) -> Unit, onChoose: () -> Unit
+) {
     val colors = KikuTheme.colors
+    val available = state.canUpdateKnowledge()
+    var consent by remember(available, state.knowledgeLinked) { mutableStateOf(false) }
     SettingsCard {
         Text("Knowledge base", color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Text(status, color = colors.inkMuted, fontSize = 13.sp)
+        Text(state.kbStatus, color = colors.inkMuted, fontSize = 13.sp)
+        if (!state.knowledgeLinked) {
+            Text("Choose a folder of .md or .txt files for local search in live suggestions and Ask. " +
+                "Refresh on this phone after editing your files. Voyage AI is optional.",
+                color = colors.inkMuted, fontSize = 13.sp)
+        }
         QuietSecondaryButton(
             "Choose knowledge folder",
-            onChoose,
+            onChoose, enabled = available,
             modifier = Modifier.fillMaxWidth().testTag("choose-knowledge-folder")
         )
+        if (state.knowledgeLinked) {
+            QuietSecondaryButton("Refresh on this phone", onRefresh, enabled = available,
+                modifier = Modifier.fillMaxWidth().testTag("refresh-knowledge"))
+            QuietDivider()
+            Text("Voyage AI · optional", color = colors.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("Send changed passages to Voyage for a separate search index. " +
+                "Meetings still require your permission.", color = colors.inkMuted, fontSize = 13.sp)
+            state.voyageStatus?.let { Text(it, color = colors.ink, fontSize = 13.sp) }
+            QuietSecondaryButton(
+                if (state.voyageIndexing) "Cancel Voyage indexing" else "Index with Voyage…",
+                { if (state.voyageIndexing) onIndex(null) else consent = true },
+                enabled = available || state.voyageIndexing,
+                modifier = Modifier.fillMaxWidth().testTag("voyage-index")
+            )
+        }
+        if (!available && !state.voyageIndexing) {
+            Text("Update the folder after recording or processing ends.", color = colors.inkMuted, fontSize = 13.sp)
+        }
+    }
+    if (consent) {
+        VoyageConsent(VoyagePermission.INDEX_ONCE, onDismiss = { consent = false }) { key, _ -> onIndex(key) }
     }
 }
 

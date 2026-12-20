@@ -2,6 +2,7 @@ package com.kiku.app.capture
 
 import java.io.Closeable
 import java.io.File
+import java.io.FileDescriptor
 import java.io.RandomAccessFile
 
 /**
@@ -59,6 +60,21 @@ class AlignedPcmTape(private val file: File) : Closeable {
         val appended = count - from
         writtenSamples += appended
         return appended.toLong()
+    }
+
+    /**
+     * Return the newly synced prefix, or null if unchanged. Only [TapeCheckpoint] uses the descriptor
+     * outside the writer lock; the session stops that worker before closing the tape. Appends racing
+     * sync are deliberately outside this prefix and will be covered by a later checkpoint.
+     */
+    internal fun checkpoint(savedSamples: Long, sync: (FileDescriptor) -> Unit): Long? {
+        val (descriptor, samples) = synchronized(this) {
+            val stream = out ?: return null
+            if (writtenSamples <= savedSamples) return null
+            stream.fd to writtenSamples
+        }
+        sync(descriptor)
+        return samples
     }
 
     @Synchronized

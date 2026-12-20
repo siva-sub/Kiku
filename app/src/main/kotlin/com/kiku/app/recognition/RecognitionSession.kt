@@ -4,6 +4,7 @@
 package com.kiku.app.recognition
 
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.speech.RecognitionService
@@ -204,13 +205,13 @@ class RecognitionSession(
             if (text.isBlank()) continue
             context = text.trim().split(WHITESPACE).takeLast(CONTEXT_WORDS).joinToString(" ")
             collected.append(text.trim()).append(' ')
-            if (options.segmentedSession) {
+            if (Build.VERSION.SDK_INT >= 33 && options.segmentedSession) {
                 callbackSafely { callback.segmentResults(resultBundle(text.trim())) }
             } else if (options.partialResults) {
                 callbackSafely { callback.partialResults(resultBundle(text.trim())) }
             }
         }
-        if (options.segmentedSession) {
+        if (Build.VERSION.SDK_INT >= 33 && options.segmentedSession) {
             callbackSafely { callback.endOfSegmentedSession() }
         } else {
             callbackSafely { callback.results(resultBundle(collected.toString().trim())) }

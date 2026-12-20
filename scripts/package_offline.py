@@ -40,7 +40,7 @@ NOTICES = {
     "YAMNet": YAMNET_NOTICE, "emotion2vec": EMOTION_NOTICE,
 }
 SPEECH = {"live-voxnexus-en-zh-int8", "final-scicom-v6-ambernet", "speaker-campplus-zh-en", "vad-silero-v5"}
-TEXT = {"notes-qwen3.5-0.8b-q4", "embedding-embeddinggemma-2-q8"}
+TEXT = {"notes-qwen3.5-0.8b-q4"}
 FOLDERS = {
     "voxnexusai/VoxNexus-ASR-en-24M-v1": "vox-en",
     "voxnexusai/VoxNexus-ASR-zh-28M-v1": "vox-zh",
@@ -52,7 +52,6 @@ FOLDERS = {
     "soniqo/Silero-VAD-v5-ONNX": "vad",
     "surogate/ambernet-langid": "ambernet",
     "unsloth/Qwen3.5-0.8B-GGUF": "notes",
-    "ggml-org/embeddinggemma-2-GGUF": "notes",
 }
 
 
@@ -82,6 +81,10 @@ def pins(full: bool) -> dict[str, tuple[str, int]]:
         "ser/emotion2vec/emotion2vec_head.json": (
             "69666ff0d2873f016f5a8187b685e32a2c419130876bf97b069c981c44cfe02c", 128_472),
     }
+    if full:
+        # ADR-0038: private Full only. The downloadable catalogue still supplies Q8.
+        items["notes/embeddinggemma-2.Q4_K_M.gguf"] = (
+            "b4cbc2f1035be555f2a98fdf93fe707d5cca75c8b94a30841199ca6de2f465bb", 181_694_752)
     for pack in sorted(selected):
         for a in packs[pack]["artifacts"]:
             if a["id"] != "ambernet-lid-onnx":

@@ -25,6 +25,9 @@ internal suspend fun SpecialistAsr.prepareLiveRoutes(settings: AppSnapshot, stat
 
 internal const val MEETING_LANGUAGES = "meeting-languages"
 internal const val FAST_OVERLAP = "fast-overlap"
+internal const val OVERLAP_ENABLED = "overlap-enabled"
+internal const val RECORD_ONLY = "record-only"
+internal const val AUTO_NOTES = "automatic-notes"
 internal const val AMBERNET_ENABLED = "ambernet-language-check"
 private const val FAST_MODEL = "compact.onnx"
 
@@ -84,7 +87,7 @@ internal fun meetingSpeechOptions(
 }
 
 internal fun AppSnapshot.fastSeparator(files: Map<String, File>): File? =
-    if (fastOverlap) files[FAST_MODEL] else null
+    if (overlapEnabled && fastOverlap) files[FAST_MODEL] else null
 
 internal fun missingSpeechPack(name: String, bundled: Boolean = OfflineSpeech.bundled): String =
     if (bundled) "Preparing $name on this device. Try again when setup finishes."

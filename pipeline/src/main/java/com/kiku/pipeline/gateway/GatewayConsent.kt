@@ -14,6 +14,18 @@ internal class ConsentLedger {
 
     private val sessionConsents = ConcurrentHashMap<String, Session>()
 
+    fun grant(sessionId: String, request: ConsentRequest, current: Routing?) {
+        val key = ConsentKey(request.preview.role, request.preview.providerId, request.endpoint, request.model,
+            request.keyFingerprint, request.diarize)
+        if (key != current?.consentKey()) {
+            throw EgressNotPermittedException(
+                "provider settings changed after the consent preview; ask again",
+                ProviderFailureCode.ROUTING_CHANGED
+            )
+        }
+        grant(sessionId, key)
+    }
+
     fun grant(sessionId: String, key: ConsentKey) {
         sessionConsents.computeIfAbsent(sessionId) { Session() }.grants.computeIfAbsent(key) { UUID.randomUUID() }
     }
@@ -31,6 +43,12 @@ internal class ConsentLedger {
 
     fun revokeAll(sessionId: String) {
         sessionConsents.remove(sessionId)
+    }
+
+    fun revokeSearch(sessionId: String) {
+        sessionConsents[sessionId]?.grants?.keys?.removeIf { key ->
+            SearchProvider.entries.any { it.id == key.providerId }
+        }
     }
 
     fun revokeRole(role: Role) {

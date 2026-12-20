@@ -53,19 +53,22 @@ internal fun OriginalTranscriptTurnDialog(line: Utterance, onDismiss: () -> Unit
 }
 
 @Composable
-internal fun RemoveTranscriptTurnDialog(line: Utterance, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun RemoveTranscriptTurnDialog(
+    line: Utterance, onConfirm: () -> Unit, onDismiss: () -> Unit, count: Int = 1
+) {
     val colors = KikuTheme.colors
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("remove-turn-dialog"),
-        title = { Text("Remove this turn from view?") },
+        title = { Text(if (count == 1) "Remove this turn from view?" else "Remove $count turns from view?") },
         text = {
             Column {
-                Text("\"${line.displayText}\"", color = colors.ink, fontSize = 14.sp)
+                if (count == 1) Text(line.displayText, color = colors.ink, fontSize = 14.sp, maxLines = 3,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "It disappears from the transcript, notes and exports. The raw record, its timestamps and " +
-                        "the audio are kept until the meeting is permanently deleted. Undo restores it.",
+                    "This hides the selection from the transcript and exports. The original audio is kept. " +
+                        "Use Undo to restore the selection.",
                     color = colors.inkMuted,
                     fontSize = 13.sp
                 )

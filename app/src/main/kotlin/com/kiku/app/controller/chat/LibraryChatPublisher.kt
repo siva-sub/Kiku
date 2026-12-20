@@ -1,7 +1,11 @@
 package com.kiku.app.controller.chat
 
 import com.kiku.app.controller.AppEnvironment
+import com.kiku.app.controller.ChatProgress
 import com.kiku.app.controller.ChatUiState
+import com.kiku.core.chat.ChatConversation
+import com.kiku.core.chat.ChatMessage
+import com.kiku.core.chat.ChatMessageStatus
 import com.kiku.core.chat.ChatScope
 import com.kiku.pipeline.chat.ChatStore
 import com.kiku.pipeline.chat.GroundedChatEngine
@@ -33,8 +37,27 @@ internal class LibraryChatPublisher(
                 meetings = meetings,
                 modelName = modelName,
                 busy = busy,
+                progress = snapshot.chat.progressFor(projected, busy),
                 error = error
             ))
         }
     }
+}
+
+/** Native callbacks update only this in-memory field, never reloading or mutating the journal. */
+internal fun ChatUiState.withProgress(pending: ChatMessage, stage: ChatProgress, isCurrent: Boolean): ChatUiState {
+    if (!isCurrent || !busy || switching) return this
+    if (current.pendingReply() != pending) return this
+    return copy(progress = stage)
+}
+
+/** A concurrent library refresh may keep progress only while the same turn is still pending. */
+internal fun ChatUiState.progressFor(conversation: ChatConversation?, busy: Boolean): ChatProgress? {
+    if (!busy || !this.busy || switching) return null
+    val pending = current.pendingReply() ?: return null
+    return progress?.takeIf { conversation.pendingReply() == pending }
+}
+
+private fun ChatConversation?.pendingReply(): ChatMessage? = this?.messages?.lastOrNull()?.takeIf {
+    it.status == ChatMessageStatus.PENDING && it.conversationId == id
 }

@@ -4,6 +4,7 @@
 package com.kiku.app.controller.chat
 
 import com.kiku.app.controller.AppEnvironment
+import com.kiku.app.controller.ModelStage
 import com.kiku.app.controller.TextOwner
 import com.kiku.app.controller.TextRuntimes
 import com.kiku.core.chat.ChatFailure
@@ -22,7 +23,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * One prepared turn's runtime path: local grammar-constrained Qwen or the validated gateway exchange.
+ * One prepared turn's runtime path: local grammar-constrained text or the validated gateway exchange.
  *
  * It owns no store decisions. The engine remains the only writer of durable message state, and a generation
  * ticket makes every completion after cancel/scope/open/delete a no-op.
@@ -62,7 +63,9 @@ internal class LibraryChatGeneration(
         try {
             cloud.revokeIfRoutingChanged()
             when (env.gateway.selected(Role.CHAT).providerClass) {
-                ProviderClass.ON_DEVICE -> answerLocal(generation, turn, providerId, onFinished)
+                ProviderClass.ON_DEVICE -> env.modelLane.run(ModelStage.CHAT) {
+                    answerLocal(generation, turn, providerId, onFinished)
+                }
                 ProviderClass.LOCAL_SERVER, ProviderClass.NETWORK ->
                     answerCloud(generation, turn, onFinished)
                 else -> {
@@ -118,9 +121,20 @@ internal class LibraryChatGeneration(
                 onFinished
             )
         }
-        slot.use(GrammarChatGenerator(generator, turn.request))
-        val result = engine.answer(turn)
-        finish(generation, failureText(result), onFinished)
+        slot.use(GrammarChatGenerator(generator, turn.request) { stage ->
+            env.update { snapshot ->
+                val chat = snapshot.chat.withProgress(turn.assistantMessage, stage, current(generation))
+                if (chat === snapshot.chat) snapshot else snapshot.copy(chat = chat)
+            }
+        })
+        val quality = generator.providerId == com.kiku.ml.text.GemmaNotesGenerator.ID
+        try {
+            val result = engine.answer(turn, if (quality) 180_000L else LOCAL_CHAT_DEADLINE_MS)
+            finish(generation, failureText(result), onFinished)
+        } finally {
+            // Drain even a successful answer. A later turn must not pin gigabytes between actions.
+            textRuntimes.releaseQuery(turn.request.conversationId)
+        }
     }
 
     private suspend fun answerCloud(generation: Long, turn: ChatTurn, onFinished: (String?) -> Unit) {

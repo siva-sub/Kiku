@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.kiku.app.capture.AudioLevels
 import com.kiku.app.controller.LiveSurfaceState
 import com.kiku.app.ui.KikuTheme
 
@@ -146,7 +147,7 @@ fun StreamMeter(
     modifier: Modifier = Modifier
 ) {
     val colors = KikuTheme.colors
-    val value = if (dimmed) 0f else level.coerceIn(0f, 1f)
+    val value = if (dimmed) 0f else AudioLevels.meter(level)
     Row(
         modifier = modifier.fillMaxWidth().heightIn(min = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
