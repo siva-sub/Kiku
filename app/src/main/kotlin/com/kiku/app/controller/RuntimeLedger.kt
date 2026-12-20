@@ -26,6 +26,9 @@ internal class RuntimeLedger(private val totalMemoryBytes: Long) {
         reasonLocked(mergedLocked(packs))
     }
 
+    /** Cold preflight excludes evictable caches; actual admission still considers every owner. */
+    fun coldReason(packs: Map<String, Long>): String? = reasonLocked(packs)
+
     fun release(key: String) {
         synchronized(lock) { holders.remove(key) }
     }

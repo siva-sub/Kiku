@@ -24,7 +24,13 @@ object AudioLevels {
         return if (rms <= 0.0) Double.NEGATIVE_INFINITY else 20.0 * log10(rms / 32768.0)
     }
 
-    /** Peak 0..1 over [from] until [until], which is what the meter draws. */
+    /** Display only, from −72 dBFS to full scale. A quiet, working mic can read below 0.2% peak. */
+    fun meter(peak: Float): Float {
+        if (!peak.isFinite() || peak <= 0f) return 0f
+        return (1f + 20f * log10(peak) / 72f).coerceIn(0f, 1f)
+    }
+
+    /** Peak 0..1 over [from] until [until]. Keep capture levels and silence tests linear. */
     fun peak(samples: ShortArray, from: Int = 0, until: Int = samples.size): Float {
         if (until <= from) return 0f
         var highest = 0

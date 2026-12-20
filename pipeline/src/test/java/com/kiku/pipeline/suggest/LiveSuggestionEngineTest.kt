@@ -35,6 +35,26 @@ class LiveSuggestionEngineTest {
     private val query = ScriptedQueryEngine { answered("Enterprise starts at 40 seats.") }
     private val engine = LiveSuggestionEngine(query = query, clock = { now })
 
+    @Test fun openQuestionsAndBlockersSurfaceWithoutAnEnrolledOwnerWhileFactsStayRecall() = runTest {
+        val open = listOf(
+            "so what do we do now", "do we proceed with this change", "这个问题怎么解决",
+            "whats our next step", "which one", "what do we need to clarify before we commit",
+            "Should we approve the renewal?", "what do you think about the deadline",
+            "how do we handle the delay", "we cannot ship until the audit is done",
+            "现在怎么办", "macam mana kita boleh teruskan", "அடுத்து என்ன செய்யலாம்"
+        )
+        val facts = listOf("who owns the audit", "what did we agree last time", "how much is the renewal",
+            "can we confirm the original date", "what was the date we agreed on",
+            "我们什么时候提交", "bila kita perlu hantar laporan ini", "இதை யார் செய்வது")
+        for (stream in listOf(Stream.ME, Stream.THEM)) {
+            for (text in open + facts) {
+                val result = LiveSuggestionEngine(query).onUtterance(utterance("u1", stream, text))
+                val kind = (result as? SuggestionOutcome.Answered)?.suggestion?.kind
+                assertEquals(text, if (text in open) SuggestionKind.SURFACE else SuggestionKind.RECALL, kind)
+            }
+        }
+    }
+
     @Test
     fun `ordinary conversation makes no query`() = runTest {
         val outcome = engine.onUtterance(utterance("u1", Stream.THEM, "we moved the meeting to the afternoon"))

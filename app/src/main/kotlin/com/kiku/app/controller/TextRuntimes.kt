@@ -38,7 +38,7 @@ internal class TextRuntimes(private val env: AppEnvironment, private val provide
 
     private val lock = Any()
     private val openers = LocalTextOpeners(env)
-    private val cache = TextRuntimeCache()
+    private val cache = env.textCache
     private val activeNotes = mutableListOf<TextGenerator>()
     private var gatewayEmbedder: GatewayTextEmbedder? = null
 
@@ -50,18 +50,15 @@ internal class TextRuntimes(private val env: AppEnvironment, private val provide
 
     /** End-of-session close after the caller has cancelled and drained questions and the live worker. */
     suspend fun endSession() {
-        cache.closeQuery(null)
-        cache.drain()
+        cache.retireAll()
         synchronized(lock) { gatewayEmbedder?.useSession(KNOWLEDGE_SESSION) }
     }
 
-    /**
-     * Build ADR-0010's chain. The system rung is free and checked first; the local rung is leased but not loaded,
-     * so a device whose system model answers never pays the llama.cpp load.
-     */
+    /** Try Attune for local notes. Otherwise retain the configured provider chain (ADR-0010). */
     suspend fun notesPlan(sessionId: String): NotesPlan {
         check(env.snapshot.value.aiEnabled) { "AI is disabled" }
         val descriptor = env.gateway.selected(Role.NOTES)
+        if (descriptor.providerClass == ProviderClass.ON_DEVICE) env.attunePlan(cache)?.let { return it }
         val closers = mutableListOf<AutoCloseable>()
         val rungs = mutableListOf<NotesRung>()
         val reasons = mutableListOf<String>()
@@ -118,8 +115,11 @@ internal class TextRuntimes(private val env: AppEnvironment, private val provide
         check(descriptor.providerClass == ProviderClass.ON_DEVICE) {
             "${descriptor.providerClass.name} chat is routed through the gateway, not the local runtime"
         }
-        val key = runtimeKey(Role.CHAT, descriptor, onDevice = true).value()
-        return cache.query(sessionId, key, local = true) { openers.openLocalChat() }
+        val useAttune = env.useAttuneChat()
+        val key = runtimeKey(Role.CHAT, descriptor, onDevice = true).value() + ":attune=$useAttune"
+        return cache.query(sessionId, key, local = true) {
+            if (useAttune) env.attuneChat() else openers.openLocalChat()
+        }
     }
 
     /** Diagnostics take the same exclusive model lease as generation, including on cancellation. */
@@ -138,21 +138,16 @@ internal class TextRuntimes(private val env: AppEnvironment, private val provide
         cache.drain()
     }
 
-    /**
-     * The optional dense half of retrieval. `Network` is refused rather than attempted (ADR-0022: embeddings are
-     * on-device or an explicitly configured local server, never a remote API).
-     */
-    suspend fun embeddingPlan(sessionId: String, live: Boolean): EmbeddingPlan =
-        when (val descriptor = env.gateway.selected(Role.EMBEDDINGS)) {
-            else -> when (descriptor.providerClass) {
-                ProviderClass.NETWORK -> EmbeddingPlan(
-                    null, "Network embeddings are forbidden; retrieval stays BM25-only"
-                )
-                ProviderClass.LOCAL_SERVER -> EmbeddingPlan(gatewayEmbedder(sessionId), null)
-                ProviderClass.ON_DEVICE -> openers.openLocalEmbedder(live)
-                else -> EmbeddingPlan(null, "${descriptor.providerClass.name} is not an embedding provider")
-            }
+    /** Only budgeted query inference against already indexed local vectors during recognition. */
+    suspend fun embeddingPlan(sessionId: String, live: Boolean, cacheReady: Boolean = false): EmbeddingPlan {
+        val provider = env.gateway.selected(Role.EMBEDDINGS).providerClass
+        return when {
+            provider == ProviderClass.LOCAL_SERVER -> EmbeddingPlan(gatewayEmbedder(sessionId), null)
+            allowLocalEmbeddings(live, provider, cacheReady) -> openers.openLocalEmbedder(live)
+            provider == ProviderClass.ON_DEVICE -> EmbeddingPlan(null, "Live search uses BM25 to reserve memory")
+            else -> EmbeddingPlan(null, "${provider.name} embeddings are forbidden; retrieval stays BM25-only")
         }
+    }
 
     /** Retire the resident suggestions model after a post-meeting question; scoped so a newer session is safe. */
     fun releaseQuery(sessionId: String) = cache.closeQuery(sessionId)
@@ -234,6 +229,7 @@ internal class TextRuntimes(private val env: AppEnvironment, private val provide
                 throw error
             }
             closers += generator
+            closers += lease
             reservation.let { closers += it }
             closers += AutoCloseable { cache.endNotes() }
             return generator

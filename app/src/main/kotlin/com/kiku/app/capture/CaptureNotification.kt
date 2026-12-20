@@ -1,5 +1,8 @@
 package com.kiku.app.capture
 
+import com.kiku.app.KikuControllerHost
+import com.kiku.app.controller.promptApproval
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -52,8 +55,8 @@ object CaptureNotification {
         )
         actions += NotificationCompat.Action(
             com.kiku.app.R.drawable.ic_capture_stop,
-            "Stop",
-            actionIntent(context, CaptureService.ACTION_STOP, 3)
+            "Stop & save",
+            actionIntent(context, CaptureService.ACTION_STOP, 3, state.sessionId)
         )
         val status = when {
             paused -> "Paused"
@@ -64,7 +67,8 @@ object CaptureNotification {
             .setSmallIcon(com.kiku.app.R.drawable.ic_capture)
             .setContentTitle("Kiku is recording")
             .setContentText("${formatElapsed(state.elapsedMs)} · $status")
-            .setSubText(state.notice)
+            .setSubText(state.notice ?: KikuControllerHost.controllerOrNull()?.state?.value
+                ?.promptApproval(state.sessionId)?.text)
             .setContentIntent(openAppIntent(context))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -102,8 +106,15 @@ object CaptureNotification {
         return builder.build()
     }
 
-    fun areNotificationsEnabled(context: Context): Boolean =
-        context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+    /** Android can hide just the Recording channel even when notifications are enabled for the app. */
+    fun areNotificationsEnabled(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        val importance = manager.getNotificationChannel(CHANNEL_ID)?.importance
+        return controlsAvailable(manager.areNotificationsEnabled(), importance)
+    }
+
+    internal fun controlsAvailable(appEnabled: Boolean, channelImportance: Int?): Boolean =
+        appEnabled && channelImportance != null && channelImportance > NotificationManager.IMPORTANCE_NONE
 
     fun formatElapsed(ms: Long): String {
         val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
@@ -123,8 +134,8 @@ object CaptureNotification {
         CaptureTier.PRIVILEGED -> "Microphone + call downlink"
     }
 
-    private fun actionIntent(context: Context, action: String, requestCode: Int): PendingIntent {
-        val intent = Intent(context, CaptureService::class.java).setAction(action)
+    private fun actionIntent(context: Context, action: String, requestCode: Int, id: String? = null): PendingIntent {
+        val intent = Intent(context, CaptureService::class.java).setAction(action).setIdentifier(id)
         return PendingIntent.getService(
             context,
             requestCode,

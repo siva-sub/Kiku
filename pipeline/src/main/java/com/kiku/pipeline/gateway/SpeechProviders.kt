@@ -33,4 +33,4 @@ fun ProviderClass.supportsModel(model: String): Boolean = when (this) {
 }
 
 /** Reject malformed header values before an HTTP library can include the key in an exception. */
-fun String.validSpeechKey(): Boolean = length in 1..4096 && all { it in '!'..'~' }
+fun String.validSpeechKey(): Boolean = validHeaderKey()

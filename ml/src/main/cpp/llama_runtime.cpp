@@ -38,6 +38,7 @@ struct KikuLlamaSessionImpl {
     const llama_vocab *vocab = nullptr;
     common_chat_templates_ptr templates;
     bool embeddings = false;
+    bool preformatted = false;
     int n_ctx = 0;
     int n_batch = 0;
     std::unordered_map<std::string, llama_adapter_lora *> loras;
@@ -77,7 +78,8 @@ KikuLlamaSession *session_create(const std::string &model_path,
                                  int n_ctx,
                                  int n_threads,
                                  bool embeddings,
-                                 std::string &error) {
+                                 std::string &error,
+                                 const SpecialistLoad *specialist) {
     if (!load_backends_once()) {
         error = "backend_init_failed";
         return nullptr;
@@ -89,10 +91,16 @@ KikuLlamaSession *session_create(const std::string &model_path,
         return nullptr;
     }
     session->embeddings = embeddings;
+    session->preformatted = specialist != nullptr;
 
     llama_model_params model_params = llama_model_default_params();
     model_params.n_gpu_layers = 0;
-    model_params.use_extra_bufts = true;
+    // The specialist host runs use mapped CPU weights without a second repacked copy.
+    model_params.use_extra_bufts = !specialist;
+    if (specialist) {
+        model_params.progress_callback = specialist->progress;
+        model_params.progress_callback_user_data = specialist->data;
+    }
     session->model = llama_model_load_from_file(model_path.c_str(), model_params);
     if (!session->model) {
         error = "model_load_failed";
@@ -101,7 +109,7 @@ KikuLlamaSession *session_create(const std::string &model_path,
     }
     session->vocab = llama_model_get_vocab(session->model);
 
-    if (!embeddings) {
+    if (!embeddings && !specialist) {
         const char *tmpl = llama_model_chat_template(session->model, nullptr);
         if (!tmpl || !*tmpl) {
             error = "chat_template_missing";
@@ -241,7 +249,8 @@ GenerationStatus session_generate(KikuLlamaSession *session,
     token_count = 0;
     self->last_status.store(static_cast<int32_t>(GenerationStatus::ERROR), std::memory_order_relaxed);
     self->last_token_count.store(0, std::memory_order_relaxed);
-    self->cancel_requested.store(false, std::memory_order_relaxed);
+    // Specialist cancellation ends the whole pass; never erase an abort racing entry into JNI.
+    if (!self->preformatted) self->cancel_requested.store(false, std::memory_order_relaxed);
     self->deadline_ms.store(deadline_ms > 0 ? now_ms() + deadline_ms : 0, std::memory_order_relaxed);
 
     if (max_tokens <= 0 || max_tokens > self->n_ctx - 16) {
@@ -256,7 +265,8 @@ GenerationStatus session_generate(KikuLlamaSession *session,
 
     std::string formatted;
     try {
-        formatted = format_chat_prompt(self->templates.get(), system_prompt, user_prompt);
+        formatted = self->preformatted ? user_prompt :
+            format_chat_prompt(self->templates.get(), system_prompt, user_prompt);
     } catch (const std::exception &) {
         self->last_error = "chat_template_failed";
         self->deadline_ms.store(0, std::memory_order_relaxed);
@@ -268,8 +278,11 @@ GenerationStatus session_generate(KikuLlamaSession *session,
         return GenerationStatus::ERROR;
     }
 
+    // Specialist prompts include any required BOS explicitly. Parse their delimiters, but do not
+    // prepend a second BOS to Gemma or add anything to the raw Spokenly/Qwen prompt.
+    const bool add_special = !self->preformatted;
     int32_t n_tokens = llama_tokenize(self->vocab, formatted.data(), static_cast<int32_t>(formatted.size()),
-                                      nullptr, 0, true, true);
+                                      nullptr, 0, add_special, true);
     if (n_tokens < 0) n_tokens = -n_tokens;
     if (n_tokens <= 0) {
         self->last_error = "tokenize_failed";
@@ -280,7 +293,7 @@ GenerationStatus session_generate(KikuLlamaSession *session,
     std::vector<llama_token> prompt_tokens(static_cast<size_t>(n_tokens));
     const int32_t written = llama_tokenize(self->vocab, formatted.data(),
                                            static_cast<int32_t>(formatted.size()), prompt_tokens.data(),
-                                           n_tokens, true, true);
+                                           n_tokens, add_special, true);
     if (written < 0) {
         self->last_error = "tokenize_failed";
         self->deadline_ms.store(0, std::memory_order_relaxed);
@@ -290,6 +303,7 @@ GenerationStatus session_generate(KikuLlamaSession *session,
 
     if (!prompt_fits(static_cast<int>(prompt_tokens.size()), self->n_batch, self->n_ctx, max_tokens)) {
         self->last_error = "prompt_overflow";
+        self->last_status.store(static_cast<int32_t>(GenerationStatus::PROMPT_OVERFLOW), std::memory_order_relaxed);
         self->deadline_ms.store(0, std::memory_order_relaxed);
         return GenerationStatus::PROMPT_OVERFLOW;
     }
@@ -354,6 +368,9 @@ GenerationStatus session_generate(KikuLlamaSession *session,
 
         char piece[256];
         const int n_piece = llama_token_to_piece(self->vocab, token, piece, sizeof(piece), 0, false);
+        if (self->preformatted && n_piece <= 0) {
+            return fail("invalid_token_piece", GenerationStatus::ERROR);
+        }
         if (n_piece > 0) {
             output.append(piece, static_cast<size_t>(n_piece));
             token_count++;
@@ -423,7 +440,10 @@ bool session_embed(KikuLlamaSession *session,
     int32_t n_tokens = llama_tokenize(self->vocab, text.data(), static_cast<int32_t>(text.size()),
                                       nullptr, 0, true, true);
     if (n_tokens < 0) n_tokens = -n_tokens;
-    if (n_tokens <= 0 || n_tokens > self->n_ctx - 2) {
+    // Noncausal encode asserts that the entire input fits in one physical batch.
+    // Return a recoverable error before llama_decode; the document adapter can split it.
+    if (n_tokens <= 0 || n_tokens > self->n_ctx - 2 ||
+        static_cast<uint32_t>(n_tokens) > llama_n_ubatch(self->context)) {
         error = "embedding_input_out_of_range";
         self->last_error = error;
         return false;

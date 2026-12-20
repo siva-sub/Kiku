@@ -17,14 +17,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kiku.app.controller.AppController
 import com.kiku.app.controller.AppSnapshot
+import com.kiku.app.controller.commitSpeech
+import com.kiku.app.controller.previewSpeech
 import com.kiku.pipeline.asr.SpeechProgress
 import com.kiku.pipeline.asr.SpeechStage
 import com.kiku.app.fake.FakeAppController
 import com.kiku.app.fake.TestData
+import com.kiku.core.CaptureTier
 import com.kiku.core.Evidence
 import com.kiku.core.Perspective
 import com.kiku.core.SessionPhase
 import com.kiku.core.SpeakerLabel
+import com.kiku.core.Stream
 import com.kiku.core.Suggestion
 import com.kiku.core.SuggestionDecision
 import com.kiku.core.SuggestionKind
@@ -40,6 +44,29 @@ import java.io.File
 /** Synthetic, deterministic speech stream. Never start audio capture, contact a provider or grant permissions. */
 @RunWith(AndroidJUnit4::class)
 class LiveReadingTest {
+    @Test fun simultaneousDraftsAreLabelledBySourceAndKeepTheirOwnPlace() {
+        val drafts = initial.copy(captureTier = CaptureTier.PLAYBACK, transcript = emptyList())
+            .previewSpeech(Stream.ME, "s/me/0", "In the room")
+            .previewSpeech(Stream.THEM, "s/them/0", "On the phone")
+        show(drafts)
+        node("provisional-line-me").assertIsDisplayed().assertHasNoClickAction()
+        node("provisional-line-them").assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithText("Draft · Microphone").assertIsDisplayed()
+        compose.onNodeWithText("Draft · System audio").assertIsDisplayed()
+        val before = rect("provisional-line-me").top
+        val updated = drafts.previewSpeech(Stream.ME, "s/me/0", "In our room")
+        frame("both-drafts", updated)
+        assertEquals(before, rect("provisional-line-me").top, 1f)
+        compose.onNodeWithText("In the room").assertDoesNotExist()
+        compose.onNodeWithText("In our room").assertIsDisplayed()
+        compose.onNodeWithText("On the phone").assertIsDisplayed()
+        val local = first.copy(id = "s/me/0", stream = Stream.ME)
+        frame("one-draft", updated.commitSpeech(listOf(local), local.id))
+        node("provisional-line-me").assertDoesNotExist()
+        node("provisional-line-them").assertIsDisplayed()
+        compose.onNodeWithText("On the phone").assertIsDisplayed()
+    }
+
     @Test fun liveOverlapHasOneDraftThenTwoTimedLinesOrOneMixedLine() {
         val pending = SpeechProgress("turn", 5000, "Check the price first.", SpeechStage.SEPARATING)
         val waiting = initial.copy(transcript = listOf(first, second), pendingSpeech = listOf(pending),

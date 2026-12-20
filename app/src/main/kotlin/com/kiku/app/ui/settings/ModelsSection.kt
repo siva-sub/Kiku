@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.kiku.app.controller.AppSnapshot
 import com.kiku.app.controller.ModelCheckUiState
 import com.kiku.app.controller.ModelRow
+import com.kiku.app.controller.offersKroko
 import com.kiku.app.ui.KikuTheme
 import com.kiku.app.ui.LocalReduceMotion
 import com.kiku.app.ui.components.QuietPrimaryButton
@@ -89,6 +90,7 @@ fun ModelsSection(
         caption = if (OfflineSpeech.bundled) "These models are included in the app and verified on this device."
             else "Pick what runs each job. Installed models switch immediately; a download explains its size first."
     )
+    if (OfflineSpeech.privateFull) SpecialistBundleCard()
     snapshot.modelChecks.error?.let { Text(it, color = KikuTheme.colors.error, fontSize = 13.sp) }
     snapshot.modelStorage?.let { storage ->
         Text(storageLabel(storage), color = KikuTheme.colors.inkMuted, fontSize = 12.sp)
@@ -126,7 +128,7 @@ fun ModelsSection(
     }
     ModelRoleTabs(groups, active, onSelected = { groupId = it.id })
     CurrentModelLine(active, snapshot)
-    if (OfflineSpeech.bundled && active.id == "live") {
+    if (snapshot.offersKroko && active.id == "live") {
         SettingsCard(Modifier.padding(top = 12.dp)) {
             com.kiku.app.ui.setup.KrokoChoice(snapshot, onKroko)
         }

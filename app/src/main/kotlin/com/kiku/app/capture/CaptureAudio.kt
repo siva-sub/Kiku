@@ -10,4 +10,10 @@ object CaptureAudio {
     const val CHUNK_SAMPLES = 320
     const val CHUNK_MS = 20
     const val BYTES_PER_SAMPLE = 2
+
+    // Half a second of driver headroom for a busy reader. Requests stay at 20 ms.
+    internal const val RECORD_RESERVE_SAMPLES = SAMPLE_RATE_HZ / 2
+
+    internal fun recordBufferBytes(minimumBytes: Int): Int =
+        maxOf(minimumBytes * 2, RECORD_RESERVE_SAMPLES * BYTES_PER_SAMPLE)
 }

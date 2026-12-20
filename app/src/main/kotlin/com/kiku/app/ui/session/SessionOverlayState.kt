@@ -60,7 +60,7 @@ internal fun SessionOverlayHost(
     state: SessionOverlayState,
     onBack: () -> Unit, onOpenTranscriptCitation: (Citation) -> Unit
 ) {
-    MeetingActionsHost(controller, snapshot, document, audioAvailable, state)
+    MeetingActionsHost(controller, snapshot, document, player, audioAvailable, state)
     if (state.metadataOpen) {
         MetadataDialog(
             id = document.id,
@@ -118,6 +118,7 @@ private fun MeetingActionsHost(
     controller: AppController,
     snapshot: AppSnapshot,
     document: SessionDocument,
+    player: SessionPlayer,
     audioAvailable: Boolean,
     state: SessionOverlayState
 ) {
@@ -127,6 +128,8 @@ private fun MeetingActionsHost(
     val available = snapshot.canBrowseTranscriptVersions &&
         ((audioAvailable && active) || document.transcriptVersions.isNotEmpty())
     var versionsOpen by remember(state, available) { mutableStateOf(false) }
+    val cleanup = controller.transcriptCleanup?.takeIf { snapshot.canClean(document, active) }
+    var cleanupOpen by remember(state, cleanup) { mutableStateOf(false) }
     val showVersions = {
         state.actionsOpen = false
         versionsOpen = true
@@ -160,21 +163,34 @@ private fun MeetingActionsHost(
             state.actionsOpen = false
             controller.openChatForMeeting(document.id)
         }) else null,
+        onCleanup = if (cleanup != null) ({
+            state.actionsOpen = false
+            cleanupOpen = true
+        }) else null,
         onTranscriptVersions = showVersions.takeIf { available }
     )
+    if (cleanupOpen && cleanup != null) {
+        TranscriptCleanupSheet(document.id, cleanup) { cleanupOpen = false }
+    }
     if (versionsOpen) {
-        val rerun = snapshot.transcriptRerun(audioAvailable)
+        val rerun = snapshot.transcriptRerun(audioAvailable, player.audioVersions, player.selectedAudio)
         TranscriptVersionsSheet(
             versions = document.transcriptVersions,
             rerun = if (active) rerun else rerun.copy(
                 unavailableReason = "Only finished meetings outside the archive can be transcribed again."
             ),
             onRestore = { controller.restoreTranscript(document.id, it) },
-            onRun = { controller.rerunTranscript(document.id, it) },
+            onRun = { language, audio -> controller.rerunTranscript(document.id, language, audio) },
             onDismiss = { versionsOpen = false },
             restoreEnabled = snapshot.enrolment == null && snapshot.notesProgress == null
         )
     }
+}
+
+private fun AppSnapshot.canClean(document: SessionDocument, active: Boolean): Boolean {
+    if (com.kiku.app.BuildConfig.PUBLIC_BUNDLE) return false
+    val idle = enrolment == null && notesProgress == null && modelChecks.runningPackId == null
+    return idle && active && aiEnabled && canBrowseTranscriptVersions && document.transcript.isNotEmpty()
 }
 
 private fun copyMeetingMarkdown(context: android.content.Context, document: SessionDocument): Boolean {

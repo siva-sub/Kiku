@@ -1,6 +1,9 @@
 package com.kiku.app.ui.session
 
+import com.kiku.app.audio.AudioVersion
+import com.kiku.app.audio.AudioVersions
 import com.kiku.app.controller.AppSnapshot
+import com.kiku.app.controller.meetingSpeechOptions
 import com.kiku.core.SessionPhase
 import com.kiku.core.SlotName
 import com.kiku.pipeline.gateway.ProviderClass
@@ -16,13 +19,25 @@ internal val AppSnapshot.canBrowseTranscriptVersions: Boolean
 internal data class TranscriptRerun(
     val provider: ProviderClass?,
     val model: String,
-    val unavailableReason: String?
+    val unavailableReason: String?,
+    val canChooseLanguage: Boolean,
+    val audioChoices: List<AudioVersion> = listOf(AudioVersion.ORIGINAL),
+    val selectedAudio: AudioVersion = AudioVersion.ORIGINAL
 ) {
     val onDevice: Boolean get() = provider == ProviderClass.ON_DEVICE
+
+    fun withAudio(copies: AudioVersions?, selected: AudioVersion): TranscriptRerun {
+        if (!onDevice || copies == null) return this
+        val available = copies.available
+        return copy(audioChoices = available, selectedAudio = selected.takeIf { it in available }
+            ?: AudioVersion.ORIGINAL)
+    }
 }
 
 /** Restoring never depends on audio or provider readiness. Only a new run needs these checks. */
-internal fun AppSnapshot.transcriptRerun(audioAvailable: Boolean): TranscriptRerun {
+internal fun AppSnapshot.transcriptRerun(
+    audioAvailable: Boolean, copies: AudioVersions? = null, selectedAudio: AudioVersion = AudioVersion.ORIGINAL
+): TranscriptRerun {
     val setting = providers.singleOrNull { it.role == Role.ASR }
     val provider = setting?.providerClass
     val unavailable = when {
@@ -40,5 +55,6 @@ internal fun AppSnapshot.transcriptRerun(audioAvailable: Boolean): TranscriptRer
         val pack = selectedModels[SlotName.LIVE_ASR.name]
         models.firstOrNull { it.pack.id == pack }?.pack?.displayName.orEmpty()
     } else setting?.model.orEmpty()
-    return TranscriptRerun(provider, model, unavailable)
+    val canChooseLanguage = provider == ProviderClass.ON_DEVICE && meetingSpeechOptions(this) != null
+    return TranscriptRerun(provider, model, unavailable, canChooseLanguage).withAudio(copies, selectedAudio)
 }

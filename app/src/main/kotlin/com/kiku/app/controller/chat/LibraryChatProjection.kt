@@ -1,6 +1,7 @@
 package com.kiku.app.controller.chat
 
 import com.kiku.app.controller.ChatMeetingChoice
+import com.kiku.app.controller.useAttuneChat
 import com.kiku.core.SlotName
 import com.kiku.core.chat.ChatCitation
 import com.kiku.core.chat.ChatCitationResolution
@@ -40,7 +41,7 @@ internal object LibraryChatProjection {
         val descriptor = env.gateway.selected(com.kiku.pipeline.gateway.Role.CHAT)
         return when (descriptor.providerClass) {
             com.kiku.pipeline.gateway.ProviderClass.ON_DEVICE ->
-                env.selectedPack(SlotName.NOTES)?.displayName
+                if (env.useAttuneChat()) "Attune E4B" else env.selectedPack(SlotName.NOTES)?.displayName
             else -> env.gateway.model(com.kiku.pipeline.gateway.Role.CHAT)
                 ?.takeIf { it.isNotBlank() } ?: descriptor.displayName
         }

@@ -45,6 +45,7 @@ class CaptureClockTest {
         override fun start() = Unit
         override fun close() = Unit
         override fun stop() = stop.countDown()
+        fun stallReader(samples: Int) { now += samples }
 
         override fun read(buffer: ShortArray): Int {
             if (at == 80_000) {
@@ -89,8 +90,47 @@ class CaptureClockTest {
     }
 
     @Test fun `five second model backlog and hundreds of rejected sink blocks lose no tape samples`() = replay(0)
+    @Test fun `a sub-block wakeup delay does not cut a hole in continuous PCM`() = replay(304, gap = 0)
+    @Test fun `a reader stalled between reads drains queued PCM without shifting the tape`() =
+        replay(0, stall = 5_120)
     @Test fun `one upstream delay of 40 ms leaves a 640 sample clock gap`() = replay(640)
     @Test fun `one upstream delay of 320 ms leaves a 5120 sample clock gap`() = replay(5120)
+    @Test fun `only the part of a reader stall beyond the reserve is padded`() =
+        replay(0, gap = 1_600, stall = 9_600)
+
+    @Test fun `the recorder holds at least half a second without increasing read latency`() {
+        assertEquals(320, CaptureAudio.CHUNK_SAMPLES)
+        assertEquals(16_000, CaptureAudio.recordBufferBytes(640))
+        assertEquals(24_000, CaptureAudio.recordBufferBytes(12_000))
+    }
+
+    @Test fun `unavailable silence metadata cannot end capture before speech resumes`() {
+        val tail = shortArrayOf(-14, 29, 351)
+        val input = Input(ShortArray(160_000) + tail, 0)
+        val source = object : PcmSource by input {
+            override val silenced: Boolean get() = throw SecurityException("metadata unavailable")
+        }
+        val events = mutableListOf<Pair<Boolean, Boolean>>()
+        val failures = ConcurrentLinkedQueue<Throwable>()
+        AlignedPcmTape(tmp.newFile()).use { tape ->
+            tape.open()
+            val reader = PcmStreamReader(source, input.clock, tape, { _, _, _, _ -> },
+                { _, _, _ -> }, { _, silent, platform -> events += silent to platform },
+                { _, error -> failures.add(error) })
+            input.clock.start()
+            input.proceed.countDown()
+            reader.start()
+            try {
+                assertTrue("capture ended during silence", input.end.await(3, TimeUnit.SECONDS))
+            } finally {
+                reader.stop()
+            }
+            assertTrue(failures.toString(), failures.isEmpty())
+            assertEquals(listOf(true to false, false to false), events)
+            assertEquals(input.pcm.size.toLong(), tape.sampleCount())
+            assertArrayEquals(AudioLevels.toFloat(tail), TapeAudioSource(tape.path).read(160_000L, tail.size), 0f)
+        }
+    }
 
     @Test fun `a late read cannot rejoin a new microphone generation`() {
         val entered = CountDownLatch(1)
@@ -126,10 +166,10 @@ class CaptureClockTest {
         }
     }
 
-    private fun replay(delay: Int) = runBlocking {
+    private fun replay(delay: Int, gap: Int = delay, stall: Int = 0) = runBlocking {
         val pcm = ShortArray(208_017) { ((it * 31) % 32_767 + 1).toShort() }
         val input = Input(pcm, delay)
-        val expected = pcm.copyOfRange(0, input.cut) + ShortArray(delay) + pcm.copyOfRange(input.cut, pcm.size)
+        val expected = pcm.copyOfRange(0, input.cut) + ShortArray(gap) + pcm.copyOfRange(input.cut, pcm.size)
         val slot = Probe(expected.size)
         val pass = LivePass("clock", Stream.ME, slot, VadChunkClassifier { true })
         val segments = mutableListOf<LiveSegment>()
@@ -148,6 +188,7 @@ class CaptureClockTest {
             onChunk = { stream, block, start, _ ->
                 fanout.offer(stream, block, start)
                 if (start == 0L) check(blocked.await(2, TimeUnit.SECONDS))
+                if (start + block.size == input.cut.toLong()) input.stallReader(stall)
             },
             onRms = { _, _, _ -> }, onSilence = { _, _, _ -> },
             onFailure = { _, error -> failures.add(error) }, onTiming = { markers.add(it) }
@@ -175,6 +216,7 @@ class CaptureClockTest {
             input.proceed.countDown()
             assertTrue(input.end.await(3, TimeUnit.SECONDS))
             assertEquals(586L, fanout.dropped(Stream.ME))
+            assertEquals(expected.size.toLong(), view.sampleCount)
             drain(terminal = false)
             assertTrue(cursor.offset < expected.size)
         } finally {
@@ -185,8 +227,8 @@ class CaptureClockTest {
             tape.close()
         }
         assertTrue(failures.toString(), failures.isEmpty())
-        assertEquals("readClock=ME samples=208017 gaps=${if (delay == 0) 0 else 1} " +
-            "gapSamples=$delay maxGapSamples=$delay overlapSkipped=0 afterStopSamples=31", markers.single())
+        assertEquals("readClock=ME samples=208017 gaps=${if (gap == 0) 0 else 1} " +
+            "gapSamples=$gap maxGapSamples=$gap overlapSkipped=0 afterStopSamples=31", markers.single())
         drain(terminal = true)
         segments += pass.finish()
         assertEquals(expected.size.toLong(), cursor.offset)

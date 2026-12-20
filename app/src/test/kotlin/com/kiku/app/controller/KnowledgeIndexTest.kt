@@ -56,6 +56,23 @@ class KnowledgeIndexTest {
     }
 
     @Test
+    fun `live meeting reuses vetted vectors but never embeds a changed document`() = runTest {
+        val cache = MemoryStore()
+        val index = KnowledgeIndex(cache)
+        val old = document("a.md", "Atlas pricing")
+        val new = document("b.txt", "tax rate")
+        index.rebuild(listOf(old), CountingEmbedder())
+        val encoder = CountingEmbedder()
+        val result = index.rebuild(listOf(old, new), encoder, cachedOnly = true)
+        assertEquals(1, result.embeddedChunkCount)
+        assertTrue(encoder.calls.isEmpty())
+        assertTrue(index.search("tax rate").any { it.chunk.sourceFile == "b.txt" })
+        assertEquals(listOf("tax rate"), encoder.calls)
+        index.rebuild(listOf(old), null, cachedOnly = true)
+        assertEquals(1, index.rebuild(listOf(old), encoder, cachedOnly = true).embeddedChunkCount)
+    }
+
+    @Test
     fun `indexes lexically when no embedder is available`() = runTest {
         val index = KnowledgeIndex(MemoryStore())
         val report = index.rebuild(listOf(document("pricing.md", "pricing model for the renewal")), null)

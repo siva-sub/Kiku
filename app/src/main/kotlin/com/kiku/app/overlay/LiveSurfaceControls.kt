@@ -19,6 +19,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -161,9 +165,31 @@ fun SurfaceControlsRow(
             "Open", R.drawable.ic_now, "Open Kiku", Modifier.weight(1f).testTag("live-surface-open-kiku")
         ) { onAction(LiveSurfaceAction.OpenKiku) }
         RecordingAction(
-            "Stop", R.drawable.ic_stop, "Stop recording", Modifier.weight(1f).testTag("live-surface-stop"),
+            "Stop & save", R.drawable.ic_stop, "Stop recording and save",
+            Modifier.weight(1.6f).testTag("live-surface-stop"),
             enabled = active, stop = true
         ) { sessionId?.let { onAction(LiveSurfaceAction.Stop(it)) } }
+    }
+    if (active && sessionId != null) SurfaceDiscard(sessionId, onAction)
+}
+
+/** Overlay windows have no Activity token for a dialog. Keep Stop & save available above this choice. */
+@Composable
+private fun SurfaceDiscard(sessionId: String, onAction: (LiveSurfaceAction) -> Unit) {
+    var confirming by remember(sessionId) { mutableStateOf(false) }
+    if (confirming) {
+        Text("Stop and move this recording to Trash? You can restore it in Sessions.",
+            color = KikuTheme.colors.ink, style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            SurfaceTextAction("Cancel", "Keep recording", { confirming = false })
+            SurfaceTextAction("Move to Trash", "Confirm discard recording", {
+                confirming = false
+                onAction(LiveSurfaceAction.Discard(sessionId))
+            }, Modifier.testTag("live-surface-confirm-discard"))
+        }
+    } else {
+        SurfaceTextAction("Discard", "Discard recording", { confirming = true },
+            Modifier.testTag("live-surface-discard"))
     }
 }
 

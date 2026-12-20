@@ -1,6 +1,7 @@
 package com.kiku.app.controller.chat
 
 import com.kiku.app.controller.AppEnvironment
+import com.kiku.app.controller.ModelStage
 import com.kiku.app.controller.LibraryHit
 import com.kiku.app.controller.LibraryHits
 import com.kiku.app.controller.LibraryQuery
@@ -58,8 +59,11 @@ internal class LibrarySearch(private val env: AppEnvironment, store: ChatStore) 
     private suspend fun <T> local(block: suspend (TextEmbedder?) -> T): T {
         val ready = env.snapshot.value.aiEnabled &&
             env.gateway.selected(Role.EMBEDDINGS).providerClass == ProviderClass.ON_DEVICE
-        val model = if (ready) openers.openLocalEmbedder(live = false).embedder else null
-        return model.use { block(it) }
+        if (!ready) return block(null)
+        return env.modelLane.run(ModelStage.SEARCH) {
+            val model = if (env.snapshot.value.aiEnabled) openers.openLocalEmbedder(live = false).embedder else null
+            model.use { block(it) }
+        }
     }
 
     private suspend fun meetings(scope: ChatScope, query: String, model: TextEmbedder?): LibraryHits {

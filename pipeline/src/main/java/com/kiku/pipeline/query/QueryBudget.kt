@@ -11,7 +11,8 @@ data class QueryBudget(
     /** Minimum fused retrieval score that counts as evidence at all (ADR-0008's retrieval floor). */
     val minimumEvidenceScore: Double = 0.35,
     val gateMaxTokens: Int = 80,
-    val gateDeadlineMs: Long = 2_000
+    val gateDeadlineMs: Long = 2_000,
+    val localDecoding: Boolean = false
 ) {
     init {
         require(maxTokens > 0) { "maxTokens must be positive" }

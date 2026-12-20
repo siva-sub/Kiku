@@ -28,9 +28,11 @@ import com.kiku.app.controller.SurfaceAccess
 import com.kiku.app.platform.shizuku.ShizukuStatus
 import com.kiku.app.ui.KikuTheme
 import com.kiku.app.ui.LocalReduceMotion
+import com.kiku.app.ui.components.MicrophoneAccess
 import com.kiku.app.ui.components.QuietDivider
 import com.kiku.app.ui.components.QuietSecondaryButton
 import com.kiku.app.ui.components.QuietToggleRow
+import com.kiku.app.ui.components.rememberMicrophonePermission
 import com.kiku.core.CaptureScope
 import com.kiku.core.CaptureTier
 
@@ -43,10 +45,13 @@ fun CaptureSettingsSection(controller: AppController, snapshot: AppSnapshot) {
     var appsOpen by remember { mutableStateOf(false) }
     FloatingControlOptions(snapshot, controller)
     SettingsHeading(title = "Audio source", caption = "Changes apply to the next recording.")
+    val microphone = if (active) null else rememberMicrophonePermission { controller.refreshCaptureSettings() }
+    if (microphone != null) MicrophoneAccess(microphone)
     SettingsCard(Modifier.testTag("capture-settings")) {
         Column(Modifier.selectableGroup()) {
             CaptureTier.entries.forEach { tier ->
-                CaptureTierChoice(tier, snapshot.captureTier, capture, active, controller::chooseCaptureTier)
+                CaptureTierChoice(tier, snapshot.captureTier, capture, enabled = microphone?.granted == true,
+                    onChoose = controller::chooseCaptureTier)
             }
         }
         if (active) Text("Stop recording before changing the source or audio apps.",
@@ -67,6 +72,25 @@ fun CaptureSettingsSection(controller: AppController, snapshot: AppSnapshot) {
         }
         capture.warnings.forEach { Text(it.message, color = colors.warn, fontSize = 13.sp) }
         capture.error?.let { Text(it, color = colors.error, fontSize = 13.sp) }
+    }
+    MicrophoneInputSettings(active)
+    SettingsHeading(title = "Microphone processing", caption = "Off by default. Applies to new recordings.")
+    SettingsCard {
+        QuietToggleRow(
+            label = "Noise suppression",
+            detail = "Reduce steady background noise on this device. Use cleaned audio for transcription and " +
+                "playback. Keep the original too. This uses extra storage.",
+            checked = capture.noiseSuppression, onCheckedChange = controller::setNoiseSuppression,
+            enabled = !active, modifier = Modifier.testTag("capture-noise-suppression")
+        )
+        QuietDivider()
+        QuietToggleRow(
+            label = "Android communication effects",
+            detail = "Request echo cancellation, noise reduction and automatic gain. These changes to the " +
+                "original cannot be undone. When off, Kiku requests unprocessed or voice-recognition audio.",
+            checked = capture.communicationEffects, onCheckedChange = controller::setCommunicationEffects,
+            enabled = !active, modifier = Modifier.testTag("capture-communication-effects")
+        )
     }
     ShizukuOptions(snapshot, controller)
     if (appsOpen) {
@@ -140,7 +164,8 @@ private fun ShizukuOptions(snapshot: AppSnapshot, controller: AppController) {
                 modifier = Modifier.fillMaxWidth().testTag("shizuku-request"))
             QuietSecondaryButton("Open Shizuku", controller::openShizukuManager,
                 enabled = capture.managerIntentAvailable && !active, modifier = Modifier.fillMaxWidth())
-            QuietSecondaryButton("Refresh capture availability", controller::refreshCaptureSettings,
+            QuietSecondaryButton("Refresh capture availability",
+                { controller.refreshCaptureSettings(includeCatalog = true) },
                 modifier = Modifier.fillMaxWidth())
             Text("Kiku never grants access or starts Shizuku automatically. Call audio is not guaranteed.",
                 color = colors.warn, fontSize = 12.sp)

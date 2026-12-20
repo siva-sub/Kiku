@@ -36,6 +36,7 @@ class SpecialistAsrTest {
 
     private val loaded = mutableListOf<SpeechRoute>()
     private val prepared = mutableListOf<SpeechRoute>()
+    private val accepted = mutableListOf<Int>()
     private val forks = mutableListOf<SpeechRoute>()
     private val decoded = mutableListOf<Pair<SpeechRoute, FloatArray>>()
     private var closed = 0
@@ -75,6 +76,61 @@ class SpecialistAsrTest {
         assertArrayEquals(voice.copyOf(24000), probes.single(), 0f)
         assertEquals("MANDARIN", pass.finish().single().text)
         assertArrayEquals(quiet + voice, decoded.single().second, 0f)
+        slot.close()
+    }
+
+    @Test
+    fun `suspending speculative drafts keeps audio contiguous before the first vote and during warmup`() = runTest {
+        val ready = CompletableDeferred<Unit>()
+        val router = delayedEnglish(ready)
+        router.prepare({}, {})
+        router.preload(setOf(SpeechRoute.REGIONAL)) { error(it) }
+        val worker = BufferedSpeechWorker(this, StandardTestDispatcher(testScheduler))
+        val onset = pcm(8192)
+        val rest = pcm(20480, -1f)
+        votes += "en"
+        router.startStream()
+        assertEquals("REGIONAL", router.accept(onset, onset.size, preview = true, worker))
+        val reading = async {
+            router.accept(rest.copyOf(4096), 4096, preview = false, worker)
+            router.accept(rest.copyOfRange(4096, 16384), 12288, preview = true, worker)
+            router.accept(rest.copyOfRange(16384, rest.size), 4096, preview = false, worker)
+        }
+        testScheduler.runCurrent()
+        assertTrue(reading.isCompleted)
+        assertEquals("REGIONAL", reading.await())
+        ready.complete(Unit)
+        worker.finish()
+        assertEquals("ENGLISH", router.finishSegment())
+        assertArrayEquals(onset + rest, decoded.single().second, 0f)
+        router.close()
+    }
+
+    @Test
+    fun `a confirmed language switch stops redundant probes until the next turn`() = runTest {
+        slot.prepare({}, {})
+        votes.addAll(listOf("en", "zh", "zh") + List(12) { "en" })
+        val speech = pcm(VadSegmenter.MAX_SEGMENT_SAMPLES)
+        repeat(12) { slot.accept(speech.copyOfRange(it * 16000, (it + 1) * 16000)) }
+        val result = slot.finishRouted()
+        assertEquals(SpeechRoute.REGIONAL, result.route)
+        assertTrue(result.hint == null && !result.englishOnly && !result.mandarinOnly)
+        assertArrayEquals(speech, decoded.single().second, 0f)
+        assertEquals(3, probes.size)
+        assertEquals("ENGLISH", slot.transcribe(pcm(24_000), null))
+        assertEquals(4, probes.size)
+        slot.close()
+    }
+
+    @Test
+    fun `a weak regional first choice must keep checking until conflicting speech rules out refinement`() = runTest {
+        slot.prepare({}, {})
+        votes.addAll(listOf("weak-en", "weak-zh", "en"))
+        slot.accept(pcm(56_000))
+        val result = slot.finishRouted()
+        assertEquals(SpeechRoute.REGIONAL, result.route)
+        assertTrue(result.hint == null && !result.englishOnly && !result.mandarinOnly)
+        assertEquals(2, probes.size)
         slot.close()
     }
 
@@ -565,6 +621,8 @@ class SpecialistAsrTest {
         val spans = (1..7).map { pcm(24576, if (it == 4) -1f else it / 10f) }
         val lines = spans.flatMap { pass.accept(it) } + pass.finish()
         assertEquals(listOf("ENGLISH", "MANDARIN", "corrected") + List(4) { "REGIONAL" }, lines.map { it.text })
+        val names = listOf("VoxNexus English", "VoxNexus Mandarin", "Scicom") + List(4) { "Regional" }
+        assertEquals(names, lines.map { it.decoderName })
         assertEquals(7, lines.map { it.span.id }.distinct().size)
         assertTrue(lines[3].unresolvedOverlap && lines[3].voicedAudio == null)
         assertEquals(3, attempts.size)
@@ -733,11 +791,24 @@ class SpecialistAsrTest {
 
     private fun pcm(n: Int, sign: Float = 1f) = FloatArray(n) { sign * ((it % 300 + 1) / 400f) }
 
+    @Test fun verificationYieldsBetweenBlocksAndPreservesTheTail() = runTest {
+        slot.prepare({}, {})
+        val pcm = FloatArray(30_073) { it.toFloat() }
+        slot.decodeAs(SpeechRoute.ENGLISH, pcm)
+        assertTrue(accepted.all { it <= VadSegmenter.CHUNK_SAMPLES })
+        assertTrue(pcm.contentEquals(decoded.single().second))
+        slot.close()
+    }
+
     private inner class Decoder(val route: SpeechRoute) : StreamingAsrSlot {
         private var audio = floatArrayOf()
         override fun fork() = Decoder(route).also { forks += route }
         override fun startStream() = resetStream()
-        override suspend fun accept(samples: FloatArray): String { audio += samples; return route.name }
+        override suspend fun accept(samples: FloatArray): String {
+            accepted += samples.size
+            audio += samples
+            return route.name
+        }
         override fun isEndpoint() = false
         override suspend fun finishSegment(): String {
             decoded += route to audio

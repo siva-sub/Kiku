@@ -40,6 +40,7 @@ class MandarinFinalsTest {
         val speech = pcm(16_384)
         val lines = List(2) { turn(speech).single() }
         assertEquals(listOf("早上好", "早上好"), lines.map { it.text })
+        assertEquals(listOf("SenseVoice", "SenseVoice"), lines.map { it.decoderName })
         assertEquals(1, prepares)
         assertEquals(0, checks)
         assertEquals(2, attempts.size)
@@ -55,6 +56,7 @@ class MandarinFinalsTest {
         val lines = turn(pcm(scale = .7f), "zh", "zh", "weak-zh", replay = overlap)
         assertEquals(listOf(0, 1), lines.map { it.sourceIndex })
         assertEquals(listOf("早上好", "早上好"), lines.map { it.text })
+        assertEquals(listOf("SenseVoice", "SenseVoice"), lines.map { it.decoderName })
         assertEquals(1, checks)
         assertEquals(1, prepares)
         assertEquals(2, attempts.size)

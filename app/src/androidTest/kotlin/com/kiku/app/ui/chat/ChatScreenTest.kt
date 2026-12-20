@@ -1,19 +1,21 @@
 package com.kiku.app.ui.chat
 
-import androidx.compose.runtime.mutableStateOf
 import android.graphics.Bitmap
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.captureToImage
-import androidx.test.platform.app.InstrumentationRegistry
-import java.io.File
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.kiku.app.controller.ChatUiState
 import com.kiku.app.controller.LibraryHit
 import com.kiku.app.controller.LibraryHits
@@ -29,6 +31,7 @@ import com.kiku.core.chat.ChatMessage
 import com.kiku.core.chat.ChatMessageStatus
 import com.kiku.core.chat.ChatRole
 import com.kiku.core.chat.ChatScope
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -47,9 +50,47 @@ class ChatScreenTest {
         show(state) { copy(onNew = { newChats++ }) }
 
         compose.onNodeWithTag("chat-model").assertTextContains("Qwen3 4B", substring = true)
-        compose.onNodeWithText("Start a chat").performClick()
+        compose.onNodeWithTag("chat-new").performClick()
         assertEquals(1, newChats)
         compose.onNodeWithTag("chat-send").assertIsNotEnabled()
+    }
+
+    @Test
+    fun aStarterFillsTheComposerAndNeverSendsByItself() {
+        val sent = mutableListOf<String>()
+        show(ChatUiState(modelName = "Qwen3.5 · 0.8B",
+            meetings = listOf(com.kiku.app.controller.ChatMeetingChoice("m1", "Standup", true)))) {
+            copy(onSend = { sent += it })
+        }
+        photo("welcome")
+        compose.onNodeWithTag("chat-prompt-0").performClick()
+        compose.onNodeWithTag("chat-question").assertTextContains("What did we decide?")
+        assertEquals(emptyList<String>(), sent)
+        compose.onNodeWithTag("chat-send").performClick()
+        assertEquals(listOf("What did we decide?"), sent)
+    }
+
+    @Test
+    fun aCompletedAnswerExposesItsSourceOnDemandAndCanBeCopied() {
+        val message = ChatMessage("reply", "conv", ChatRole.ASSISTANT,
+            "We decided to ship on Friday. Ana will send the release notes to the team.",
+            ChatMessageStatus.ANSWERED, 2, citations = listOf(transcriptCitation()))
+        show(ChatUiState(current = conversation(userMessage("q1"), message), modelName = "Qwen3.5 · 0.8B",
+            meetings = listOf(com.kiku.app.controller.ChatMeetingChoice("m1", "Standup", true)))) { this }
+        compose.onNodeWithTag("chat-citation-open-c1").assertDoesNotExist()
+        compose.onNodeWithTag("chat-copy-reply").assertExists()
+        photo("answer")
+        compose.onNodeWithTag("chat-sources-reply").performClick()
+        compose.onNodeWithTag("chat-citation-open-c1").assertExists()
+        compose.onNodeWithTag("chat-citation-seek-c1").assertExists()
+        photo("sources")
+    }
+
+    private fun photo(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("kiku.visual") != "1") return
+        val shot = compose.onNodeWithTag("chat-screen").captureToImage().asAndroidBitmap()
+        val dir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        File(dir, "chat-$name.png").outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     @Test
@@ -64,11 +105,43 @@ class ChatScreenTest {
     }
 
     @Test
+    fun scrollbackDuringANewThreadStaysPutUntilJumpToLatest() {
+        val messages = (1..36).map { userMessage("q$it") }
+        val thread = conversation(*messages.toTypedArray())
+        val state = mutableStateOf(ChatUiState(current = null))
+        compose.setContent {
+            FixtureWindow {
+                ChatScreen(state.value, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {})
+            }
+        }
+        compose.runOnIdle { state.value = ChatUiState(current = thread) }
+        compose.onNodeWithTag("chat-message-q36").assertIsDisplayed()
+        compose.onNodeWithTag("chat-history").performTouchInput { swipeDown() }
+        compose.onNodeWithTag("chat-latest").assertIsDisplayed()
+        compose.runOnIdle {
+            state.value = state.value.copy(current = thread.copy(messages = messages + userMessage("q37")))
+        }
+        compose.onNodeWithTag("chat-latest").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("chat-message-q37").assertIsDisplayed()
+    }
+
+    @Test
+    fun pendingProgressChangesInPlaceWithoutExposingPrivateOutput() {
+        val pending = assistantMessage("a1", ChatMessageStatus.PENDING, emptyList()).copy(text = "Not checked")
+        show(ChatUiState(current = conversation(userMessage("q1"), pending), busy = true,
+            progress = com.kiku.app.controller.ChatProgress.WRITING)) { this }
+        compose.onNodeWithText("Writing an answer…").assertExists()
+        compose.onNodeWithText("Not checked").assertDoesNotExist()
+        compose.onNodeWithTag("chat-copy-a1").assertDoesNotExist()
+        compose.onNodeWithTag("chat-cancel").assertExists()
+    }
+
+    @Test
     fun busyStateOffersCancelInsteadOfSend() {
         var cancels = 0
         show(ChatUiState(current = conversation(), busy = true)) { copy(onCancel = { cancels++ }) }
 
-        compose.onNodeWithTag("chat-send").assertIsNotEnabled()
+        compose.onNodeWithTag("chat-send").assertDoesNotExist()
         compose.onNodeWithTag("chat-cancel").performClick()
         assertEquals(1, cancels)
     }

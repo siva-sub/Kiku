@@ -45,7 +45,7 @@ class KnowledgeIndexCache {
 
     companion object {
         /** Bump when chunking changes shape, so an old chunk layout is not silently reused. */
-        const val CHUNKER_VERSION = 1
+        const val CHUNKER_VERSION = 2
 
         fun key(relativePath: String, content: String): String =
             "$CHUNKER_VERSION:$relativePath:${hash(content)}"

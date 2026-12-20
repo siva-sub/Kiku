@@ -1,6 +1,7 @@
 package com.kiku.app.ui.live
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -61,6 +63,24 @@ fun LiveTranscriptPane(
                 fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         } else LiveTopBar(snapshot, onRequestLeave, onOpenAsk)
         AppNotice(snapshot, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), controller::refresh)
+        if (!snapshot.importingAudio) LiveMicRoute(Modifier.padding(horizontal = 16.dp))
+        SpeechDetails(snapshot)
+        if (!snapshot.speechQueued) {
+            // Share one row even with large fonts. The recording dock stays outside this scroll area.
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (snapshot.canQueueSpeech) {
+                    val compact = snapshot.knowledgeLinked && snapshot.searchAvailable != null
+                    QuietTextAction(if (compact) "Pause AI" else "Pause AI · transcribe later",
+                        controller::queueCurrentSpeech, Modifier.testTag("queue-current-speech"))
+                }
+                LiveVoyageConsent(snapshot, controller::setVoyage)
+                LiveWebConsent(snapshot, controller)
+            }
+        } else {
+            Text("AI paused · audio saved as you record. Process it later from Now.",
+                modifier = Modifier.padding(horizontal = 16.dp), color = KikuTheme.colors.info)
+        }
         snapshot.finalProgress?.let { progress ->
             LinearProgressIndicator(
                 progress = { progress.coerceIn(0.0, 1.0).toFloat() },
@@ -103,14 +123,33 @@ private fun LiveTopBar(snapshot: AppSnapshot, onRequestLeave: () -> Unit, onOpen
                 when {
                     snapshot.paused -> "Paused"
                     snapshot.muted -> "Microphone muted"
-                    else -> phaseLabel(snapshot.phase)
+                    else -> snapshot.speechBacklog ?: phaseLabel(snapshot.phase)
                 },
                 color = colors.inkMuted, fontSize = 12.sp, lineHeight = 16.sp
             )
         }
-        if (snapshot.aiEnabled) {
+        if (snapshot.aiEnabled && !snapshot.speechQueued) {
             QuietIconAction("Ask about this meeting", onOpenAsk, icon = com.kiku.app.R.drawable.ic_chat)
         }
         QuietTextAction("Leave", onRequestLeave)
+    }
+}
+
+@Composable
+private fun SpeechDetails(snapshot: AppSnapshot) {
+    val label = snapshot.lastDecoder?.let { "Last turn · $it" }
+    val prompt = when {
+        snapshot.speechQueued || !snapshot.aiEnabled || snapshot.importingAudio -> null
+        snapshot.pendingEgressRole == com.kiku.pipeline.gateway.Role.SUGGESTIONS -> "Approve sharing to get prompts"
+        else -> snapshot.promptStatus
+    }
+    val web = snapshot.searchStatus.takeIf { snapshot.searchEnabled }
+    val voyage = snapshot.voyageStatus.takeIf { snapshot.voyageActive && snapshot.aiEnabled }
+    val detail = listOfNotNull(voyage, label, prompt, web).joinToString("   /   ")
+    if (detail.isNotEmpty()) {
+        Text(detail, color = KikuTheme.colors.inkMuted, fontSize = 12.sp, lineHeight = 16.sp,
+            maxLines = if (voyage == null) Int.MAX_VALUE else 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 16.dp).testTag("speech-details"))
     }
 }

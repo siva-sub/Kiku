@@ -13,9 +13,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +32,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kiku.app.capture.AudioLevels
 import com.kiku.app.controller.AppSnapshot
 import com.kiku.app.ui.KikuSpacing
 import com.kiku.app.ui.KikuTheme
@@ -51,7 +57,8 @@ fun LiveDock(
     onPauseResume: () -> Unit,
     onToggleMute: () -> Unit,
     onStop: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onDiscard: ((String) -> Unit)? = null
 ) {
     val speech = snapshot.providers.firstOrNull { it.role == Role.ASR }?.providerClass
     Column(modifier) {
@@ -63,13 +70,14 @@ fun LiveDock(
             )
         }
         if (snapshot.importingAudio) FileDock(snapshot, onStop)
-        else RecordingDock(snapshot, onPauseResume, onToggleMute, onStop)
+        else RecordingDock(snapshot, onPauseResume, onToggleMute, onStop, onDiscard)
     }
 }
 
 @Composable
 private fun RecordingDock(
-    snapshot: AppSnapshot, onPauseResume: () -> Unit, onToggleMute: () -> Unit, onStop: () -> Unit
+    snapshot: AppSnapshot, onPauseResume: () -> Unit, onToggleMute: () -> Unit, onStop: () -> Unit,
+    onDiscard: ((String) -> Unit)?
 ) {
     val colors = KikuTheme.colors
     val status = dockStatus(snapshot)
@@ -101,19 +109,45 @@ private fun RecordingDock(
                 icon = if (snapshot.muted) com.kiku.app.R.drawable.ic_mic_off else com.kiku.app.R.drawable.ic_mic,
                 enabled = recording
             )
+            val id = snapshot.liveSessionId
+            if (recording && id != null && onDiscard != null) DiscardButton(id, onDiscard)
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                Meter("Mic", snapshot.micLevel, snapshot.muted || snapshot.paused, colors.live, Modifier.fillMaxWidth())
+                if (snapshot.captureTier != com.kiku.core.CaptureTier.MIC_ONLY) {
+                    Meter("Phone audio", snapshot.remoteLevel, snapshot.paused, colors.info, Modifier.fillMaxWidth())
+                }
+            }
             QuietPrimaryButton(
-                "Stop",
+                "Stop & save",
                 onStop,
                 enabled = recording,
                 minHeight = 48.dp,
                 icon = com.kiku.app.R.drawable.ic_stop
             )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Meter("Mic", snapshot.micLevel, snapshot.muted || snapshot.paused, colors.live, Modifier.weight(1f))
-            Meter("System", snapshot.remoteLevel, snapshot.paused, colors.info, Modifier.weight(1f))
-        }
     }
+}
+
+@Composable
+private fun DiscardButton(id: String, onDiscard: (String) -> Unit) {
+    var confirming by remember(id) { mutableStateOf(false) }
+    TextButton(onClick = { confirming = true }, modifier = Modifier.testTag("live-discard")) {
+        Text("Discard", color = KikuTheme.colors.error)
+    }
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false },
+        title = { Text("Discard this recording?") },
+        text = { Text("Stop recording and move this meeting’s audio and transcript to Trash. " +
+            "You can restore them from Sessions.") },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        confirmButton = {
+            TextButton(onClick = { confirming = false; onDiscard(id) }) {
+                Text("Move to Trash", color = KikuTheme.colors.error)
+            }
+        }
+    )
 }
 
 private data class DockStatus(val words: String, val tone: androidx.compose.ui.graphics.Color, val recording: Boolean)
@@ -121,7 +155,7 @@ private data class DockStatus(val words: String, val tone: androidx.compose.ui.g
 internal fun AppSnapshot.fileProgressLabel(): String {
     val task = if (reprocessing) "New transcript" else "File $importPosition of ${importPosition + importRemaining}"
     val percent = (finalProgress?.times(100)?.toInt() ?: 0).coerceIn(0, 100)
-    return "$task · $percent%"
+    return listOfNotNull("$task · $percent%", speechBacklog).joinToString(" · ")
 }
 
 @Composable
@@ -169,7 +203,7 @@ private fun dockStatus(snapshot: AppSnapshot): DockStatus {
 @Composable
 private fun Meter(label: String, level: Float, dimmed: Boolean, tint: Color, modifier: Modifier) {
     val colors = KikuTheme.colors
-    val value = if (dimmed) 0f else level.coerceIn(0f, 1f)
+    val value = if (dimmed) 0f else AudioLevels.meter(level)
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = colors.inkMuted, fontSize = 11.sp, lineHeight = 15.sp,
             modifier = Modifier.padding(end = 6.dp))
@@ -177,7 +211,7 @@ private fun Meter(label: String, level: Float, dimmed: Boolean, tint: Color, mod
             Modifier
                 .weight(1f)
                 .height(6.dp)
-                .testTag("meter-${label.lowercase()}")
+                .testTag(if (label == "Mic") "meter-mic" else "meter-system")
                 .clip(RoundedCornerShape(3.dp))
                 .background(colors.edge.copy(alpha = 0.55f))
                 .clearAndSetSemantics {}

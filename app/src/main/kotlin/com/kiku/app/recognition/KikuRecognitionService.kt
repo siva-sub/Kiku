@@ -76,6 +76,7 @@ class KikuRecognitionService : RecognitionService() {
         active?.cancel()
     }
 
+    @androidx.annotation.RequiresApi(34)
     override fun onCheckRecognitionSupport(
         recognizerIntent: Intent,
         attributionSource: AttributionSource,
@@ -86,10 +87,12 @@ class KikuRecognitionService : RecognitionService() {
         supportCallback.onSupportResult(RecognitionSupport.Builder().build())
     }
 
+    @androidx.annotation.RequiresApi(33)
     override fun onCheckRecognitionSupport(recognizerIntent: Intent, supportCallback: SupportCallback) {
         supportCallback.onSupportResult(RecognitionSupport.Builder().build())
     }
 
+    @androidx.annotation.RequiresApi(34)
     override fun onTriggerModelDownload(
         recognizerIntent: Intent,
         attributionSource: AttributionSource,

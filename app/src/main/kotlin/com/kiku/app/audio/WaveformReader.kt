@@ -49,7 +49,8 @@ private suspend fun readWindow(
             if (!file.isFile) return@withContext null
             val start = startMs * 1000
             val end = endMs * 1000
-            WaveformWindow(start, end, sink(start, end)).read(file)
+            val output = sink(start, end)
+            if (RecordingDecoder(start, end, output).read(file)) output.finish() else null
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: IOException) {
@@ -61,30 +62,36 @@ private suspend fun readWindow(
         }
     }
 
-private class WaveformWindow(private val startUs: Long, private val endUs: Long, private val sink: WindowPcm) {
+/** Decode once, preserving packet timestamps and channel order; the caller owns cancellation and output. */
+internal suspend fun decodeMeeting(file: File, sink: DecodedPcm) {
+    check(RecordingDecoder(0, Long.MAX_VALUE, sink).read(file))
+}
 
-    suspend fun read(file: File): FloatArray? {
+private class RecordingDecoder(private val startUs: Long, private val endUs: Long, private val sink: DecodedPcm) {
+
+    suspend fun read(file: File): Boolean {
         val extractor = MediaExtractor()
         try {
             file.inputStream().use { extractor.setDataSource(it.fd) }
             val track = (0 until extractor.trackCount).firstOrNull {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-            } ?: return null
+            } ?: return false
             extractor.selectTrack(track)
             val format = extractor.getTrackFormat(track)
-            val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
-            if (sink is Clip16k && mime != MediaFormat.MIMETYPE_AUDIO_AAC &&
-                mime != MediaFormat.MIMETYPE_AUDIO_RAW) return null
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return false
+            if (sink !is WaveformPeaks && mime != MediaFormat.MIMETYPE_AUDIO_AAC &&
+                mime != MediaFormat.MIMETYPE_AUDIO_RAW) return false
             val durationUs = format.getLong(MediaFormat.KEY_DURATION, 0L)
-            if (durationUs > 0 && startUs >= durationUs) return null
+            if (durationUs > 0 && startUs >= durationUs) return false
+            sink.begin(durationUs, format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
             // Warm the AAC overlap state with two 1024-sample frames at Kiku’s 16 kHz.
             val seekUs = if (mime == MediaFormat.MIMETYPE_AUDIO_AAC) startUs - AAC_PREROLL_US else startUs
             if (seekUs > 0) extractor.seekTo(seekUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             // A non-seekable source must not turn a scrub into a decode from the file’s beginning.
-            if (extractor.sampleTrackIndex < 0 || extractor.sampleTime < startUs - 2_000_000L) return null
+            if (extractor.sampleTrackIndex < 0 || extractor.sampleTime < startUs - 2_000_000L) return false
             if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) readPcm(extractor, format)
             else decode(extractor, format, mime)
-            return sink.finish()
+            return true
         } finally {
             extractor.release()
         }
@@ -146,7 +153,8 @@ private class WaveformWindow(private val startUs: Long, private val endUs: Long,
                 return false
             }
         }
-        codec.queueInputBuffer(index, 0, 0, endUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        val eof = if (endUs == Long.MAX_VALUE) 0L else endUs
+        codec.queueInputBuffer(index, 0, 0, eof, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
         return true
     }
 

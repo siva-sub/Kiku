@@ -23,7 +23,17 @@ data class LiveSegment(
     val providerSpeakerMerges: Map<Int, Int> = emptyMap(),
     /** Acoustic events on the session clock. Adjacent sounds may fall outside the spoken words. */
     val speechCues: List<SpeechCue> = emptyList(),
-)
+    /** Routed decoder that produced the retained words, not a preload, language vote or failed retry. */
+    val decoderName: String? = null,
+    /** Never match this turn, including by reading the original mixture in place of withheld PCM. */
+    val voiceMatchingBlocked: Boolean = false,
+) {
+    /** A retry must replace the words and their source together, or abstain from both. */
+    internal fun corrected(candidate: String, decoder: String): LiveSegment? {
+        val words = candidate.trim()
+        return if (words.isEmpty()) null else copy(text = words, decoderName = decoder)
+    }
+}
 
 /**
  * A final-pass segment. The span is the same object identity as the live one, and [span.id] is the utterance

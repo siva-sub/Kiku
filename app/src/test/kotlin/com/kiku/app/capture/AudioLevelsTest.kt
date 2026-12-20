@@ -12,6 +12,16 @@ import kotlin.math.sin
  */
 class AudioLevelsTest {
 
+    @Test fun `quiet but active streams are visible without changing the recorded signal`() {
+        val peak = AudioLevels.peak(shortArrayOf(0, -33, 22))
+        assertTrue(peak < .002f) // Less than one pixel on a linear 300 px meter.
+        assertTrue(AudioLevels.meter(peak) in 0.15f..0.19f)
+        assertTrue(AudioLevels.meter(.01f) > AudioLevels.meter(peak))
+        assertEquals(1f, AudioLevels.meter(1f), 0f)
+        assertEquals(0f, AudioLevels.meter(0f), 0f)
+        assertEquals(0f, AudioLevels.meter(Float.NaN), 0f)
+    }
+
     private fun tone(samples: Int, amplitude: Int = Short.MAX_VALUE.toInt()): ShortArray =
         ShortArray(samples) { i -> (amplitude * sin(2 * PI * 440.0 * i / 16_000.0)).toInt().toShort() }
 

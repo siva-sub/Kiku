@@ -1,5 +1,6 @@
 package com.kiku.pipeline.gateway
 
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -23,12 +24,12 @@ class ProviderGateway(
     private val consents = ConsentLedger()
     private val journal = EgressJournal()
     private val state = ProviderStateResolver(configStore, secrets, localDestinations)
+    private val searches = SearchRoutes(state, consents) { selected(Role.SUGGESTIONS) }
+    private val voyage = VoyageRoutes(client, journal, clock)
     private val writer = ProviderConfigurationWriter(configStore, secrets)
     private val migration = LegacyProviderMigration(configStore, secrets)
     private val catalogs = ProviderModels(this, client, secrets)
-    private val connectionCheck = ProviderConnectionCheckRunner(
-        ProviderConnectionProbe(client), journal, clock, state
-    )
+    private val connectionCheck = ProviderConnectionCheckRunner(ProviderConnectionProbe(client), journal, clock, state)
 
     override fun providers(role: Role): List<ProviderDescriptor> = ProviderDescriptors.descriptors(role)
 
@@ -38,10 +39,7 @@ class ProviderGateway(
     @Synchronized
     override fun select(role: Role, id: ProviderId, consent: Consent) {
         val descriptor = providers(role).firstOrNull { it.id == id }
-            ?: throw EgressNotPermittedException(
-                "${id.value} is not a provider for ${role.name}",
-                ProviderFailureCode.ROLE_NOT_SUPPORTED
-            )
+            ?: refuse("${id.value} is not a provider for ${role.name}", ProviderFailureCode.ROLE_NOT_SUPPORTED)
         if (consent is Consent.Refused) {
             throw EgressNotPermittedException("network consent refused", ProviderFailureCode.CONSENT_REFUSED)
         }
@@ -69,12 +67,9 @@ class ProviderGateway(
 
     @Synchronized
     fun consentRequest(role: Role, approxBytesOut: Long, sampleLine: String): ConsentRequest? {
-        require(approxBytesOut >= 0) { "approximate bytes must not be negative" }
-        val descriptor = selected(role)
-        if (!descriptor.providerClass.requiresKey) return null
-        val key = state.configuredRoute(role, descriptor).consentKey()
-        return ConsentRequest(EgressPreview(role, descriptor.id, approxBytesOut, sampleLine),
-            key.endpoint, key.model, key.keyFingerprint, key.diarize)
+        val preview = consentNeeded(role, approxBytesOut, sampleLine) ?: return null
+        val key = state.configuredRoute(role, selected(role)).consentKey()
+        return ConsentRequest(preview, key.endpoint, key.model, key.keyFingerprint, key.diarize)
     }
 
     @Synchronized
@@ -93,23 +88,19 @@ class ProviderGateway(
     fun grant(request: ConsentRequest, sessionId: String) {
         require(sessionId.isNotBlank()) { "sessionId must not be blank" }
         val role = request.preview.role
-        val key = ConsentKey(role, request.preview.providerId, request.endpoint, request.model,
-            request.keyFingerprint, request.diarize)
-        if (key != state.readyNetworkRoute(role, selected(role))?.consentKey()) {
-            throw EgressNotPermittedException(
-                "provider settings changed after the consent preview; ask again",
-                ProviderFailureCode.ROUTING_CHANGED
-            )
-        }
-        consents.grant(sessionId, key)
+        consents.grant(sessionId, request, state.readyNetworkRoute(role, selected(role)))
     }
 
-    @Synchronized
-    override fun revokeAll(sessionId: String) = consents.revokeAll(sessionId)
+    @Synchronized override fun revokeAll(sessionId: String) {
+        consents.revokeAll(sessionId)
+        voyage.revoke(sessionId)
+    }
 
     /** Switching AI off must not revoke permission for the ongoing speech recording. */
-    @Synchronized
-    fun revokeAiConsent() = ProviderDescriptors.CHAT_ROLES.forEach(consents::revokeRole)
+    @Synchronized fun revokeAiConsent() {
+        ProviderDescriptors.CHAT_ROLES.forEach(consents::revokeRole)
+        voyage.clear()
+    }
 
     @Synchronized
     override fun streamingCredential(role: Role): EgressCredential? {
@@ -129,31 +120,52 @@ class ProviderGateway(
             { start, bytes -> journal.record(routing, Role.ASR, bytes, start, clock(), sessionId) }, clock)
     }
 
-    @Suppress("TooGenericExceptionCaught")
     override suspend fun <T> authorise(
         role: Role, sessionId: String, approxBytesOut: Long, request: suspend () -> T
     ): T {
         val routing = route(role, sessionId, allowSystemRecognizer = true)
-        val started = clock()
-        var bytes = approxBytesOut
-        return try {
-            request()
-        } catch (error: RuntimeException) {
-            bytes = (error as? ClientFailure)?.bytesOut ?: approxBytesOut
-            throw error
-        } finally {
-            journal.record(routing, role, bytes, started, clock(), sessionId)
+        return journal.measured(routing, sessionId, clock, approxBytesOut) {
+            ClientResult(request(), approxBytesOut)
         }
     }
 
     override fun records(): List<EgressRecord> = auditRecords()
-
     fun auditRecords(): List<EgressRecord> = journal.all()
-
     fun auditRecordsFor(sessionId: String): List<EgressRecord> = journal.forSession(sessionId)
-
-    /** Records made outside a meeting (explicit connection checks), for the durable diagnostic journal. */
     fun diagnosticAuditRecords(): List<EgressRecord> = journal.all().filter { it.sessionId == null }
+
+    /** Session key only. Folder indexing excludes queries and reranking; meeting grants exclude indexing. */
+    @Synchronized fun grantVoyage(sessionId: String, key: String, documents: Boolean, rerank: Boolean) =
+        voyage.grant(sessionId, key, documents, rerank)
+    fun revokeVoyage(sessionId: String) = voyage.revoke(sessionId)
+    fun voyageGranted(sessionId: String, documents: Boolean): Boolean = voyage.granted(sessionId, documents)
+    fun voyageRerankGranted(sessionId: String): Boolean = voyage.rerankGranted(sessionId)
+
+    /** One approved query or up to sixteen document chunks. Returns 512 floats per input, in input order. */
+    suspend fun voyageEmbed(sessionId: String, texts: List<String>, documents: Boolean): List<FloatArray> =
+        voyage.request(sessionId) { VoyageWire.embedding(texts, documents) }
+
+    /** Return a permutation, never remote text or a score that could override a local evidence threshold. */
+    suspend fun voyageRerank(sessionId: String, query: String, documents: List<String>): List<Int> =
+        voyage.request(sessionId) { VoyageWire.rerank(query, documents) }
+
+    /** Availability is not permission. Search has its own grant, never inherited from text consent. */
+    @Synchronized fun searchProvider(): SearchProvider? = searches.available()
+    @Synchronized fun grantSearch(sessionId: String, provider: SearchProvider) = searches.grant(sessionId, provider)
+    @Synchronized fun revokeSearch(sessionId: String) = consents.revokeSearch(sessionId)
+    @Synchronized
+    fun searchGranted(sessionId: String, provider: SearchProvider): Boolean = searches.granted(sessionId, provider)
+
+    suspend fun search(sessionId: String, provider: SearchProvider, query: String): List<SearchHit> =
+        withTimeoutOrNull(4_000L) {
+            cancellableCall { register ->
+                val wire = SearchWire(provider, query)
+                val grant = synchronized(this@ProviderGateway) { searches.authorise(sessionId, provider) }
+                journal.measured(grant.routing, sessionId, clock) {
+                    client.search(wire, grant.routing.apiKey, grant.guard(register))
+                }
+            }
+        } ?: throw ProviderTransportException("search timed out")
 
     suspend fun chat(
         role: Role, sessionId: String, system: String, prompt: String,
@@ -219,18 +231,15 @@ class ProviderGateway(
     fun hasKey(role: Role): Boolean = state.hasKey(role, selected(role))
     fun endpoint(role: Role): String? = state.endpoint(role, selected(role))
     fun model(role: Role): String? = state.model(role, selected(role))
-
-    fun profile(role: Role, providerClass: ProviderClass): ProviderProfileConfig? =
-        state.profile(role, providerClass)
-
+    fun profile(role: Role, providerClass: ProviderClass): ProviderProfileConfig? = state.profile(role, providerClass)
     fun readiness(role: Role): ProviderReadiness = state.readiness(role, selected(role).providerClass)
-
     fun configuration(role: Role): ProviderConfiguration = state.configuration(role, selected(role))
 
     /** Imports the old role-wide layout once; see [LegacyProviderMigration] for the key rules. */
     @Synchronized
     fun migrateLegacy(role: Role, legacyClass: ProviderClass?) {
         val applied = migration.migrate(role, legacyClass) ?: return
+        consents.revokeRole(role)
         selectedByRole[role] = ProviderDescriptors.idFor(applied)
     }
 
@@ -245,23 +254,11 @@ class ProviderGateway(
     /** Blocking settings-only lookup. Deepgram discovery never sends a credential. */
     fun listSpeechModels(service: ProviderClass, draftKey: String?): ModelList = catalogs.speech(service, draftKey)
 
-    @Suppress("TooGenericExceptionCaught")
     private fun <T> egress(
         role: Role, sessionId: String, expectedProvider: ProviderClass? = null, call: (Routing) -> ClientResult<T>
     ): T {
         val routing = route(role, sessionId, expectedProvider = expectedProvider)
-        val started = clock()
-        var bytes = 0L
-        return try {
-            val result = call(routing)
-            bytes = result.bytesOut
-            result.value
-        } catch (error: RuntimeException) {
-            bytes = (error as? ClientFailure)?.bytesOut ?: 0L
-            throw error
-        } finally {
-            journal.record(routing, role, bytes, started, clock(), sessionId)
-        }
+        return journal.measured(routing, sessionId, clock) { call(routing) }
     }
 
     @Synchronized

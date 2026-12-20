@@ -1,5 +1,7 @@
 package com.kiku.ml.text
 
+import java.util.concurrent.atomic.AtomicBoolean
+
 /**
  * The JNI boundary, and the only place a native method name appears. Every method here has a matching
  * symbol in `ml/src/main/cpp/kiku_jni.cpp`; [available] is false when the APK was built without the
@@ -37,6 +39,14 @@ internal object LlamaNative {
         embeddings: Boolean,
     ): Long
 
+    /** No Jinja, no automatic BOS/EOS. Allow cancellation while llama.cpp still loads the tensors. */
+    external fun nativeCreatePreformatted(
+        modelPath: String,
+        nCtx: Int,
+        nThreads: Int,
+        cancelled: AtomicBoolean,
+    ): Long
+
     external fun nativeLastCreateError(): String
 
     /** Apply a llama.cpp LoRA adapter; false when the adapter is unreadable or incompatible. */
@@ -52,6 +62,15 @@ internal object LlamaNative {
         deadlineMs: Long,
         greedy: Boolean,
         onPartial: ((ByteArray) -> Unit)?,
+    ): ByteArray?
+
+    /** Greedy, template-free pass. Byte arrays preserve supplementary characters across JNI. */
+    external fun nativeGeneratePreformatted(
+        handle: Long,
+        prompt: ByteArray,
+        grammar: ByteArray,
+        maxTokens: Int,
+        deadlineMs: Long,
     ): ByteArray?
 
     external fun nativeCancel(handle: Long)

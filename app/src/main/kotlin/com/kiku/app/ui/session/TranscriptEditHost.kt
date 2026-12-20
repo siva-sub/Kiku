@@ -27,7 +27,7 @@ internal fun TranscriptEditHost(
     onAddManualTurn: (String, Long, Long, String?) -> Unit,
     onOpenParticipants: () -> Unit
 ) {
-    LineDialogs(edit, onRemoveLine)
+    LineDialogs(edit, player, document.dualRecording, onRemoveLine)
     AssignmentDialogs(
         document = document,
         transcript = transcript,
@@ -40,8 +40,8 @@ internal fun TranscriptEditHost(
         onOpenParticipants = onOpenParticipants
     )
     if (edit.manualTurnOpen) {
-        val dismiss = { edit.manualTurnOpen = false }
-        AddTurnSheet(document, transcript, recordedDurationMs, player,
+        val dismiss = { edit.manualTurnOpen = false; edit.insertAt = null }
+        AddTurnSheet(document, transcript, recordedDurationMs, player, startAt = edit.insertAt,
             onAdd = { text, start, end, speaker ->
                 onAddManualTurn(text, start, end, speaker)
                 dismiss()
@@ -53,9 +53,10 @@ internal fun TranscriptEditHost(
 
 @Composable
 private fun LineDialogs(
-    edit: TranscriptEditState,
+    edit: TranscriptEditState, player: SessionPlayer, dual: Boolean,
     onRemoveLine: (Utterance) -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     edit.turnActions?.let { line ->
         TurnActionsSheet(
             line = line,
@@ -72,6 +73,22 @@ private fun LineDialogs(
                 edit.turnActions = null
                 edit.assignLines = listOf(line)
             },
+            onCopy = {
+                edit.turnActions = null
+                copyTurns(context, listOf(line))
+            },
+            onInsert = {
+                edit.turnActions = null
+                edit.insertAt = line.endMs
+                edit.manualTurnOpen = true
+            },
+            onSelect = {
+                edit.turnActions = null
+                player.pause()
+                edit.finding = false
+                edit.selectionMode = true
+                edit.selectedIds = setOf(line.id)
+            },
             onViewOriginal = {
                 edit.turnActions = null
                 edit.viewOriginal = line
@@ -80,7 +97,7 @@ private fun LineDialogs(
                 edit.turnActions = null
                 edit.removeTurn = line
             },
-            onDismiss = { edit.turnActions = null }
+            onDismiss = { edit.turnActions = null }, dual = dual
         )
     }
     edit.viewOriginal?.let { line ->

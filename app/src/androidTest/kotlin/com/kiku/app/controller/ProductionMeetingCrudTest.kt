@@ -123,6 +123,17 @@ class ProductionMeetingCrudTest {
             await("meeting-local rename") {
                 controller.state.value.document?.participants?.any { it.displayName == "Beatrice" } == true
             }
+            val selected = setOf(first.id, second.id)
+            val beforeRemoval = requireNotNull(controller.state.value.document).transcript
+            controller.removeTranscriptTurns(id, selected)
+            await("remove selected turns together") {
+                controller.state.value.document?.hiddenUtteranceIds == selected
+            }
+            assertTrue(store.transcript(id).isEmpty())
+            assertEquals(handwriting, requireNotNull(controller.state.value.document).myNotes)
+            controller.undoMeetingEdit(id)
+            await("one undo restores the selection") { controller.state.value.document?.transcript == beforeRemoval }
+            assertEquals(beforeRemoval, store.transcript(id))
             controller.removeTranscriptTurn(id, first.id)
             await("hidden turn") { controller.state.value.document?.hiddenUtteranceIds?.contains(first.id) == true }
             val beforeTrash = requireNotNull(controller.state.value.document)

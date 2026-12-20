@@ -1,6 +1,7 @@
 package com.kiku.app.controller
 
 import android.net.Uri
+import com.kiku.app.capture.CapturePhase
 import com.kiku.app.files.ExportFormat
 import com.kiku.app.files.ExportOptions
 import com.kiku.app.files.ExportStatus
@@ -35,15 +36,29 @@ internal class SessionActions(private val env: AppEnvironment) {
         // Publish the three destinations together; a refresh started before a swipe must not undo it.
         synchronized(env.store) {
             val trashed = com.kiku.pipeline.session.SessionTrash(env.store).list()
-            val list = env.store.list()
+            val list = refreshedSessions()
             val archived = env.store.archived()
             val recoverable = list.filter { it.unfinished }.map { it.sessionId }
+            val queue = list.filterNot { it.unfinished }.sortedBy { it.startedAtMs }.map { it.sessionId }
+                .filter { DeferredSpeech(env.store.audioDirectory(it)).exists }
             env.update { current ->
                 current.copy(sessions = list.map { it.withMyNotes(current.draft(it.sessionId)) },
                     archivedMeetings = archived.map { it.withMyNotes(current.draft(it.sessionId)) },
-                    recoverySessionIds = recoverable, profiles = profiles, trashedMeetings = trashed)
+                    recoverySessionIds = recoverable, profiles = profiles, trashedMeetings = trashed,
+                    queuedMeetings = queue)
             }
         }
+    }
+
+    private fun refreshedSessions(): List<SessionSummary> {
+        val listed = env.store.list()
+        if (listed.none { it.unfinished }) return listed
+        val recovered = recoverInterruptedMeetings(env.store) {
+            val capture = env.capture.state.value
+            RuntimeBudget.anyCaptureActive(env) || capture.sessionId != null &&
+                capture.phase != CapturePhase.FINISHED && capture.phase != CapturePhase.FAILED
+        }
+        return if (recovered.isEmpty()) listed else env.store.list()
     }
 
     fun open(id: String): Job = open(id, activeOnly = false)
@@ -93,8 +108,9 @@ internal class SessionActions(private val env: AppEnvironment) {
         val markdown = file.readText()
         val parsed = MeetingFile.parse(markdown)
         val notes = env.notes.read(id)
-        val audio = env.store.audioDirectory(id).listFiles()?.firstOrNull { it.extension == "m4a" }
-            ?: env.store.audioDirectory(id).listFiles()?.firstOrNull { it.extension == "wav" }
+        val directory = env.store.audioDirectory(id)
+        val audio = recoveredPlayback(directory) ?: directory.listFiles()?.firstOrNull { it.extension == "m4a" }
+            ?: directory.listFiles()?.firstOrNull { it.extension == "wav" }
         val editor = com.kiku.pipeline.session.MeetingEditor(env.store)
         val transcript = env.store.transcript(id)
         val detected = transcript
@@ -111,7 +127,11 @@ internal class SessionActions(private val env: AppEnvironment) {
             detected, editor.canUndo(id), editor.canRedo(id), editor.notesNeedReview(id),
             env.store.transcript(id, includeHidden = true).filter { it.hiddenByUser }.map { it.id }.toSet(),
             tags = parsed.displayTags(),
-            transcriptVersions = com.kiku.pipeline.session.TranscriptHistory(env.store).list(id))
+            transcriptVersions = com.kiku.pipeline.session.TranscriptHistory(env.store).list(id),
+            dualRecording = env.store.metadata(id)?.captureTier?.let {
+                it != com.kiku.core.CaptureTier.MIC_ONLY
+            } == true &&
+                java.io.File(env.store.audioDirectory(id), "them.pcm").length() > 0L)
     }
 
     fun rename(id: String, title: String) = env.work("rename-session") {

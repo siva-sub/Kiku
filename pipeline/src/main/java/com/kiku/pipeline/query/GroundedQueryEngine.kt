@@ -10,7 +10,6 @@ import com.kiku.pipeline.suggest.ConversationState
 import com.kiku.pipeline.suggest.PerspectivePolicy
 import com.kiku.pipeline.suggest.SuggestionAngle
 import com.kiku.pipeline.suggest.SurfacingGate
-import com.kiku.pipeline.text.GenerationRequest
 import com.kiku.pipeline.text.TextGenerator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -81,9 +80,7 @@ class GroundedQueryEngine(
         val window = transcript.byIds(request.transcriptWindow)
         val queryText = resolveQueryText(intent, request, window, context)
             ?: return Run.Failed("claim utterance is not in the transcript window")
-        val evidence = retrieve(queryText).mapIndexed { index, item ->
-            if (item.chunkId.isBlank()) item.copy(chunkId = "chunk-$index") else item
-        }
+        val evidence = retrieve(queryText)
         if (evidence.isEmpty()) return Run.Insufficient(emptyList())
 
         val preflight = preflight(request, intent, context, queryText, evidence)
@@ -107,9 +104,9 @@ class GroundedQueryEngine(
         if (!generated.complete || generated.text.isBlank()) {
             return Run.Rejected("model returned incomplete or empty text", evidence.map { it.evidence })
         }
-        val allowedChunks = evidence.map { it.chunkId }.toSet()
-        val allowedUtterances = window.map { it.id }.toSet()
-        return when (val parsed = AnswerParser.parse(generated.text, allowedChunks, allowedUtterances)) {
+        val decoded = if (compact(intent)) CompactCard.parse(generated.text, intent, queryText, window, evidence)
+            else AnswerParser.parse(generated.text, evidence.map { it.chunkId }.toSet(), window.map { it.id }.toSet())
+        return when (val parsed = decoded) {
             is AnswerParser.Parsed.Malformed ->
                 Run.Rejected(parsed.reason, evidence.map { it.evidence })
             is AnswerParser.Parsed.Insufficient -> Run.Insufficient(nearestFor(parsed, evidence))
@@ -152,6 +149,9 @@ class GroundedQueryEngine(
         val assessment = gateScorer.assess(
             GateScoreInput(request, intent, queryText, evidence, context.conversationState, angle)
         ) ?: return Preflight(gateFailure("gate scoring failed", trigger), emptySet())
+        if (compact(intent) && !CompactCard.supported(queryText, evidence)) {
+            return Preflight(gateFailure("no independent passage", trigger), emptySet())
+        }
         if (intent == GroundedIntent.PUSHBACK && assessment.disagreeingChunkIds.isEmpty()) {
             return Preflight(gateFailure("pushback requires contradicting evidence", trigger), emptySet())
         }
@@ -180,7 +180,7 @@ class GroundedQueryEngine(
             val citedIds = parsed.citedChunkIds.toSet()
             val declared = parsed.disagreeingChunkIds
             val disagreement = preflight.disagreeingChunkIds
-            if (declared.intersect(disagreement).isEmpty() || citedIds.intersect(disagreement).isEmpty()) {
+            if (declared.none { it in disagreement && it in citedIds }) {
                 return Run.Suppressed(
                     gateFailure("pushback answer does not cite contradicting evidence", intent.toTrigger())
                 )
@@ -194,10 +194,13 @@ class GroundedQueryEngine(
                 latencyMs = (clock() - started).coerceAtLeast(0),
                 gate = preflight.decision,
                 citedUtteranceIds = parsed.citedUtteranceIds,
-                citedChunkIds = parsed.citedChunkIds
+                citedChunkIds = cited.map { it.evidence.chunkId.ifBlank { it.chunkId } }
             )
         )
     }
+
+    private fun compact(intent: GroundedIntent) =
+        intent != GroundedIntent.ASK && budget.localDecoding && generator.supportsGrammar
 
     private suspend fun generate(
         intent: GroundedIntent,
@@ -206,14 +209,9 @@ class GroundedQueryEngine(
         evidence: List<RetrievedEvidence>,
         state: ConversationState
     ): Generation = runCatching {
-        generator.generate(
-            GenerationRequest(
-                system = QueryPrompts.generationSystem(intent),
-                prompt = QueryPrompts.generationPrompt(intent, queryText, window, evidence, state),
-                maxTokens = budget.maxTokens,
-                deadlineMs = budget.deadlineMs
-            )
-        )
+        val request = if (compact(intent)) CompactCard.request(intent, queryText, window, evidence, budget)
+            else budget.answerRequest(intent, queryText, window, evidence, state)
+        generator.generate(request)
     }.fold(
         onSuccess = { Generation.Ok(it) },
         onFailure = { error ->
@@ -232,7 +230,7 @@ class GroundedQueryEngine(
             if (error is CancellationException) throw error
             return emptyList()
         }
-        return raw.map { RetrievedEvidence(it.chunkId, it) }
+        return raw.promptEvidence()
     }
 
     private fun resolveQueryText(

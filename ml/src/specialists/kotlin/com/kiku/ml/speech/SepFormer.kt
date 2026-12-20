@@ -17,7 +17,7 @@ import kotlin.math.sqrt
  * threads: attention scratch space grows with duration and the native arena retains its high-water mark.
  * Closing waits for any in-flight separation before releasing the session.
  */
-class SepFormer(model: File) : AutoCloseable {
+class SepFormer(model: File) : SpeechSeparator {
     private val environment = OrtEnvironment.getEnvironment()
     private var session: OrtSession? = OrtSession.SessionOptions().use { options ->
         options.setIntraOpNumThreads(2)
@@ -30,7 +30,7 @@ class SepFormer(model: File) : AutoCloseable {
      * This model assumes overlap; a successful split is not evidence that two people spoke.
      */
     @Synchronized
-    fun separate(samples: FloatArray): List<FloatArray> {
+    override fun separate(samples: FloatArray): List<FloatArray> {
         val active = checkNotNull(session) { "SepFormer session is closed" }
         require(samples.size in 1..12 * 16_000) { "Expected up to 12 s of speech" }
         require(samples.all { it in -1f..1f }) { "Expected normalized finite PCM" }

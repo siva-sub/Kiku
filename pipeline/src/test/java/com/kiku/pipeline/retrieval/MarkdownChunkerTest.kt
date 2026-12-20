@@ -11,6 +11,14 @@ import org.junit.Test
 class MarkdownChunkerTest {
 
     @Test
+    fun `skipped levels and short sections keep each fact under its actual heading`() {
+        val doc = document("# Rollout\n### Atlas\nDue Friday.\n### Vega\nDue Monday.")
+        val chunks = MarkdownChunker.chunk(doc)
+        assertEquals(listOf("Rollout > Atlas", "Rollout > Vega"), chunks.map { it.headerBreadcrumb })
+        assertEquals(listOf("Due Friday.", "Due Monday."), chunks.map { it.text })
+    }
+
+    @Test
     fun `headings become a breadcrumb and the document title comes from H1`() {
         val chunks = MarkdownChunker.chunk(
             document(
@@ -31,7 +39,7 @@ class MarkdownChunkerTest {
     }
 
     @Test
-    fun `small sibling sections merge until the minimum chunk size`() {
+    fun `small sibling sections never cite one account under another heading`() {
         val chunks = MarkdownChunker.chunk(
             document(
                 """
@@ -46,10 +54,8 @@ class MarkdownChunkerTest {
             )
         )
 
-        assertEquals(1, chunks.size)
-        assertTrue(chunks.first().text.contains("one"))
-        assertTrue(chunks.first().text.contains("two"))
-        assertEquals("Handbook > Two", chunks.first().headerBreadcrumb)
+        assertEquals(listOf("Handbook > One", "Handbook > Two"), chunks.map { it.headerBreadcrumb })
+        assertEquals(listOf(words("one", 40), words("two", 40)), chunks.map { it.text })
     }
 
     @Test

@@ -19,6 +19,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveOverlayProjectionTest {
+    @Test fun approvalNoticeHasNoMeetingContentAndYieldsToCaptureWarnings() {
+        val pending = AppSnapshot(liveSessionId = "s", aiEnabled = true,
+            pendingEgressRole = com.kiku.pipeline.gateway.Role.SUGGESTIONS, egressDescription = "secret")
+        fun projection(s: AppSnapshot, warn: Boolean = false) = LiveOverlayProjection.project(
+            s, CaptureState(), LiveOverlayPreferences(true, false), appVisible = false,
+            overlayAccess = SurfaceAccess.GRANTED, notificationAvailable = true,
+            notice = controlsUnavailableNotice.takeIf { warn }
+        )
+        assertEquals("Open Kiku to approve live prompts", projection(pending).notice?.text)
+        assertEquals(controlsUnavailableNotice, projection(pending, true).notice)
+        assertEquals(null, projection(pending.copy(aiEnabled = false)).notice)
+        assertEquals(null, projection(pending.copy(importingAudio = true)).notice)
+    }
+
     @Test fun pendingAudioRespectsPreviewPrivacyAndYieldsToNewSpeech() {
         val step = SpeechProgress("s/1", 0, "Earlier words", SpeechStage.SEPARATING)
         val state = AppSnapshot(liveSessionId = "s", pendingSpeech = listOf(step))
@@ -30,7 +44,11 @@ class LiveOverlayProjectionTest {
         assertTrue(preview(state.copy(importingAudio = true)).isEmpty())
         assertTrue(preview(state.copy(pendingSpeech = listOf(step.copy(text = "")))).isEmpty())
         assertEquals("Overlap · Separating voices", preview(state).single().speaker)
-        assertEquals("New speech", preview(state.previewSpeech("s/2", "New speech")).single().text)
+        val active = state.previewSpeech(Stream.ME, "s/2", "New speech")
+            .previewSpeech(Stream.THEM, "s/3", "System speech")
+        assertTrue(preview(active, false).isEmpty())
+        assertEquals("Earlier words\nNew speech\nSystem speech", preview(active).single().text)
+        assertEquals("Earlier words\nNew speech", preview(active.commitSpeech(emptyList(), "s/3")).single().text)
     }
 
     private fun utterance(id: String, text: String) = Utterance(
@@ -240,6 +258,20 @@ class LiveOverlayProjectionTest {
 
         assertEquals("first line", state.suggestion?.previewLine)
         assertEquals(1, state.suggestion?.evidenceCount)
+    }
+
+    @Test
+    fun `a long pending preview cannot push the next speaker off the surface`() {
+        val row = LiveOverlayProjection.project(
+            snapshot = AppSnapshot(liveSessionId = "session-a", speechDrafts = mapOf(
+                com.kiku.core.Stream.ME to SpeechDraft("a", "old words ".repeat(50) + "finish"),
+                com.kiku.core.Stream.THEM to SpeechDraft("b", "then we agreed"))),
+            capture = CaptureState(),
+            preferences = LiveOverlayPreferences(floatingControlsEnabled = true, previewEnabled = true),
+            appVisible = false, overlayAccess = SurfaceAccess.GRANTED, notificationAvailable = false
+        ).transcriptLines.single()
+        assertTrue(row.text.length <= 120)
+        assertTrue(row.text.endsWith("finish\nthen we agreed"))
     }
 
     @Test

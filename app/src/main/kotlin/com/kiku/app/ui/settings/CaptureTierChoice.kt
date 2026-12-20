@@ -12,13 +12,13 @@ internal fun CaptureTierChoice(
     tier: CaptureTier,
     selected: CaptureTier,
     capture: CaptureUiState,
-    active: Boolean,
+    enabled: Boolean,
     onChoose: (CaptureTier) -> Unit
 ) {
     val available = capture.availability(tier)
     QuietRadioOption(
         label = captureTierLabel(tier), selected = tier == selected,
-        enabled = !active && available.available,
+        enabled = enabled && available.available,
         onSelect = { onChoose(tier) },
         detail = available.reason ?: when (tier) {
             CaptureTier.MIC_ONLY -> "Microphone only"

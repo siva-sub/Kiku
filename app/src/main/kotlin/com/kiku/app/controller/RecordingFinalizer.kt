@@ -17,7 +17,6 @@ import com.kiku.pipeline.asr.FinalPass
 import com.kiku.pipeline.asr.TimedAsrSlot
 import com.kiku.pipeline.asr.SpeechSpan
 import com.kiku.pipeline.asr.StreamAudio
-import com.kiku.pipeline.cleanup.EchoAudioGate
 import com.kiku.pipeline.cleanup.EchoFilter
 import com.kiku.pipeline.transcript.MeetingFormatting157
 import com.kiku.pipeline.transcript.TurnDiarizer
@@ -72,7 +71,8 @@ internal class RecordingFinalizer(
     private val env: AppEnvironment,
     private val sessions: SessionActions,
     private val providers: ProviderActions,
-    private val assistance: IntelligenceActions
+    private val assistance: IntelligenceActions,
+    private val turn: CaptureTurn? = null
 ) {
     suspend fun finish(
         original: SessionMeta,
@@ -82,6 +82,18 @@ internal class RecordingFinalizer(
     ) {
         phase(original.id, SessionPhase.TRANSCRIBING, "Refining the captured transcript")
         env.update { it.copy(finalProgress = 0.0) }
+        val model = env.withModelStage(ModelStage.FINAL) { refine(original, sources, spans, owners) }
+        // Saving may launch and join notes, which needs the same model lane.
+        save(original, model)
+    }
+
+    @Suppress("CyclomaticComplexMethod") // Independent mic, playback and ASR fallbacks preserve live evidence.
+    private suspend fun refine(
+        original: SessionMeta,
+        sources: Map<Stream, AudioSource>,
+        spans: List<SpeechSpan>,
+        owners: Map<String, OwnerMatch?>
+    ): String? {
         val diarized = diarize(sources[Stream.THEM], spans.filter { it.stream == Stream.THEM })
         val live = env.store.transcript(original.id)
         val micLabels = if (MicSpeakerLabels.appliesTo(original.captureTier, sources.keys)) {
@@ -107,12 +119,7 @@ internal class RecordingFinalizer(
             (sources[Stream.THEM]?.sampleCount ?: 0L) > 0L &&
             env.gateway.selected(Role.ASR).providerClass == ProviderClass.ON_DEVICE
         if (spans.isNotEmpty() || requestUntrimmedPlayback) {
-            var runtime: FinalRuntime? = null
             try {
-                runtime = SpeechRuntimes(env, providers).final(original.id)
-                val (slot, lease) = runtime
-                finalModel = lease?.pack?.id ?: env.gateway.selected(Role.ASR).id.value
-                val untrimmedPlayback = requestUntrimmedPlayback && lease != null && slot is TimedAsrSlot
                 val old = env.store.transcript(original.id, includeHidden = true).associateBy { it.id }
                 // No invalid clip may reach echo analysis or the fallback decode. In the debug playback path
                 // VAD does not define the playback windows, but the classic fallback still needs valid spans.
@@ -120,21 +127,22 @@ internal class RecordingFinalizer(
                     val limit = sources[span.stream]?.sampleCount ?: return@all false
                     span.startSample >= 0 && span.startSample < span.endSample && span.endSample <= limit
                 }) { "Capture spans extend outside saved PCM" }
-                // Do not spend final-ASR time on mic spans that the synchronized playback reference proves are echo.
-                val decodeSpans = spans.filterNot { span -> isAudioEchoSpan(span, sources) }
-                val decoded = finalLines(slot, sources, decodeSpans, labels, owners, original.id, old, micLabels,
-                    untrimmedPlayback)
-                val lines = markAudioEcho(
-                    CleanupStage(env).apply(decoded.lines)
-                        .filter { it.text.isNotBlank() && it.displayText.isNotBlank() },
-                    sources
-                )
+                val acoustic = PlaybackEchoes()
+                currentCoroutineContext().ensureActive()
+                val decoded = SpeechRuntimes(env, providers).final(original.id)
+                    .decodeAndClean(CleanupStage(env)) { (slot, lease) ->
+                        finalModel = lease?.pack?.id ?: env.gateway.selected(Role.ASR).id.value
+                        val untrimmed = requestUntrimmedPlayback && lease != null && slot is TimedAsrSlot
+                        finalLines(slot, sources, spans, labels, owners, original.id, old, micLabels, untrimmed)
+                    }
+                val lines = decoded.lines.filter { it.text.isNotBlank() && it.displayText.isNotBlank() }
                 val echo = EchoFilter()
                 val remote = lines.filter { it.stream == Stream.THEM }
                 val cleaned = lines.map { line ->
                     val owner = owners[line.id]
                     val echoOwner = if (owner is OwnerMatch.Uncertain) null else owner
-                    if (line.stream == Stream.ME) echo.markDropped(line, remote, echoOwner) else line
+                    val checked = acoustic.markFinal(line, sources, remote)
+                    if (line.stream == Stream.ME) echo.markDropped(checked, remote, echoOwner) else line
                 }
                 val context = currentCoroutineContext()
                 LiveFinalCoverage146.persist(old, cleaned, decoded.evidence) { line ->
@@ -148,18 +156,20 @@ internal class RecordingFinalizer(
                 // (including Moonshine speaker labels and echo decisions) is already durable.
                 finalModel = finalModel ?: env.selectedPack(com.kiku.core.SlotName.LIVE_ASR)?.id
                 env.update { it.copy(error = "Final pass skipped; live transcript kept: ${failure.message}") }
-            } finally { runtime?.close() }
+            }
         }
         if (!finalSaved && micLabels != null) attributeRetainedMic(original.id, micLabels)
         if (labels.isNotEmpty()) try {
-            attribute(original.id, sources, spans, labels)
+            currentCoroutineContext().ensureActive()
+            attribute(original.id, sources, labels)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { env.update { it.copy(error = "Name matching unavailable: ${failure.message}") } }
-        save(original, finalModel)
+        return finalModel
     }
 
     suspend fun save(original: SessionMeta, finalModel: String?) {
-        env.update { it.copy(finalProgress = 1.0) }
+        turn?.seal()
+        env.update { it.copy(finalProgress = 1.0, canQueueSpeech = false) }
         phase(original.id, SessionPhase.SAVING, "Saving the meeting")
         val speech = CompletedSpeech(env.store, original, env.snapshot.value)
         val transcript = speech.transcript
@@ -180,27 +190,23 @@ internal class RecordingFinalizer(
             env.update { it.copy(voiceHints = if (it.aiEnabled) hints else emptyList()) }
             return // The batch owns navigation and lifetime. Never auto-send a file for cloud notes.
         }
-        env.update {
-            it.copy(liveSessionId = null, transcript = transcript, provisional = "", paused = false,
-                importingAudio = false, voiceHints = if (it.aiEnabled) hints else emptyList(),
-                muted = false, micLevel = 0f, remoteLevel = 0f, finalProgress = null)
+        val auto = speech.shouldGenerateNotes(env.snapshot.value, env.notes) &&
+            (BuildConfig.OFFLINE_EDITION != "speech" || env.gateway.selected(Role.NOTES).providerClass.mayEgress)
+        // Publish the result and register its optional job in one main-thread handoff. A new press can
+        // now yield automatic notes without ever cancelling or awaiting the old microphone owner.
+        val notes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            env.update {
+                it.copy(liveSessionId = null, transcript = transcript, provisional = "", paused = false,
+                    canQueueSpeech = false, speechQueued = false, importingAudio = false,
+                    voiceHints = if (it.aiEnabled) hints else emptyList(), muted = false,
+                    micLevel = 0f, remoteLevel = 0f, finalProgress = null,
+                    navigation = AppNavigation(System.nanoTime(), AppDestination.SESSIONS, meta.id))
+            }
+            sessions.refresh()
+            sessions.open(meta.id)
+            if (auto && env.snapshot.value.autoNotes) assistance.automaticNotes(meta.id) else null
         }
-        sessions.refresh()
-        // After the accurate pass, open the saved meeting instead of leaving the reader on the Now screen:
-        // the timestamped speaker-attributed transcript is the result they just waited for.
-        sessions.open(meta.id)
-        env.update {
-            it.copy(navigation = AppNavigation(
-                ticket = System.nanoTime(),
-                destination = AppDestination.SESSIONS,
-                sessionId = meta.id
-            ))
-        }
-        if (speech.shouldGenerateNotes(env.snapshot.value, env.notes) &&
-            (BuildConfig.OFFLINE_EDITION != "speech" || env.gateway.selected(Role.NOTES).providerClass.mayEgress)) {
-            // The processing foreground hold outlives this job, not merely its asynchronous launch.
-            assistance.generateNotes(meta.id, "generic")?.join()
-        }
+        notes?.join()
     }
 
     /**
@@ -384,6 +390,7 @@ internal class RecordingFinalizer(
     /** The after-stop worker borrows verified files only; LiteRT reads bounded windows from this source. */
     private suspend fun installedDiarize(source: AudioSource, spans: List<SpeechSpan>): List<SpeakerSpan> {
         if (source.sampleCount == 0L || spans.isEmpty()) return emptyList()
+        currentCoroutineContext().ensureActive()
         try {
             val pack = env.selectedPack(SlotName.DIARIZATION) ?: return emptyList()
             val lease = env.models.lease(pack.id) ?: return emptyList()
@@ -418,8 +425,7 @@ internal class RecordingFinalizer(
         }
     }
 
-    private suspend fun attribute(id: String, sources: Map<Stream, AudioSource>, spans: List<SpeechSpan>,
-        labels: List<SpeakerSpan>) {
+    private suspend fun attribute(id: String, sources: Map<Stream, AudioSource>, labels: List<SpeakerSpan>) {
         if (env.voices.all().isEmpty()) return
         val remote = sources[Stream.THEM] ?: return
         val eligible = playbackNamingCandidates(env.store.transcript(id), labels)
@@ -464,43 +470,5 @@ internal class RecordingFinalizer(
     private fun phase(id: String, phase: SessionPhase, message: String) {
         check(env.store.append(SessionEvent.Phase(id, System.currentTimeMillis(), phase, message)))
         env.update { it.copy(phase = phase, status = message) }
-    }
-
-    /**
-     * The transcript matcher sees words; this gate sees the synchronized mic and playback energy as well, so a
-     * playback-only meeting does not keep an "In-room" line just because the two recognisers disagreed about the
-     * echo's words. Timestamps and samples are untouched; only the derived line is marked dropped.
-     */
-    private fun markAudioEcho(lines: List<Utterance>, sources: Map<Stream, AudioSource>): List<Utterance> {
-        val mic = sources[Stream.ME] ?: return lines
-        val playback = sources[Stream.THEM] ?: return lines
-        val gate = EchoAudioGate()
-        return lines.map { line ->
-            if (line.stream != Stream.ME || line.droppedReason != null) return@map line
-            val start = (line.startMs * VAD_RATE / 1_000L).toInt()
-            val count = ((line.endMs - line.startMs) * VAD_RATE / 1_000L).toInt()
-            if (start < 0 || count <= 0) return@map line
-            val micSamples = runCatching { mic.read(start.toLong(), count) }.getOrNull() ?: return@map line
-            val playbackSamples = runCatching { playback.read(start.toLong(), count) }.getOrNull() ?: return@map line
-            if (gate.isEcho(micSamples, playbackSamples, correlate = true)) {
-                line.copy(droppedReason = "echo: microphone dominated by the playback reference")
-            } else line
-        }
-    }
-
-    private companion object {
-        const val VAD_RATE = 16_000L
-    }
-
-    /** Pre-decode echo filter: skip mic spans whose energy envelope is dominated by the playback reference. */
-    private fun isAudioEchoSpan(span: SpeechSpan, sources: Map<Stream, AudioSource>): Boolean {
-        if (span.stream != Stream.ME || span.sampleCount < 1_600) return false
-        val mic = sources[Stream.ME] ?: return false
-        val playback = sources[Stream.THEM] ?: return false
-        val micSamples = runCatching { mic.read(span.startSample, span.sampleCount) }.getOrNull() ?: return false
-        val playbackSamples = runCatching {
-            playback.read(span.startSample, span.sampleCount)
-        }.getOrNull() ?: return false
-        return EchoAudioGate().isEcho(micSamples, playbackSamples, correlate = true)
     }
 }

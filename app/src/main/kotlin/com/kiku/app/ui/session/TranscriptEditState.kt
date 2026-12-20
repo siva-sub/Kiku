@@ -22,6 +22,11 @@ internal class TranscriptEditState {
     var removeTurn by mutableStateOf<Utterance?>(null)
     var assignLines by mutableStateOf<List<Utterance>?>(null)
     var manualTurnOpen by mutableStateOf(false)
+    var insertAt by mutableStateOf<Long?>(null)
+    var finding by mutableStateOf(false)
+    val reading: Boolean get() = editingId == null && !selectionMode && !finding
+    var query by mutableStateOf("")
+    var foundId by mutableStateOf<String?>(null)
     var timingOpen by mutableStateOf(false)
     var pendingTime by mutableStateOf<TurnRange?>(null)
     var originalTime by mutableStateOf<TurnRange?>(null)
@@ -35,14 +40,32 @@ internal class TranscriptEditState {
     val changed get() = original.trim() != input.text.trim() || timeChanged
     val timeChanged get() = pendingTime != null && pendingTime != originalTime
 
+    private fun Utterance.validRange() = if (startMs >= 0 && endMs > startMs) TurnRange(startMs, endMs) else null
+
+    fun isStale(line: Utterance): Boolean =
+        editingId != line.id || line.displayText != original || line.validRange() != originalTime
+
     fun begin(line: Utterance, at: Int = line.displayText.length) {
         stopSelecting()
         timingOpen = false
         pendingTime = null
-        originalTime = if (line.startMs >= 0 && line.endMs > line.startMs) TurnRange(line.startMs, line.endMs) else null
+        originalTime = line.validRange()
         original = line.displayText
         input = TextFieldValue(original, TextRange(at.coerceIn(0, original.length)))
         editingId = line.id
+    }
+
+    /** Save the current draft before replacing its range. A null destination exits editing. */
+    fun finish(line: Utterance, destination: Utterance?, onSave: (Utterance, String) -> Unit) {
+        if (isStale(line) || input.text.isBlank()) return
+        if (changed) onSave(line, input.text.trim())
+        if (destination == null) {
+            cancel()
+        } else {
+            val keepTiming = timingOpen
+            begin(destination, 0)
+            timingOpen = keepTiming && originalTime != null
+        }
     }
 
     fun cancel() {

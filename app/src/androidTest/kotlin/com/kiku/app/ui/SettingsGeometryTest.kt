@@ -64,6 +64,7 @@ class SettingsGeometryTest {
         val snapshot = AppSnapshot(setupComplete = true, consentAccepted = true,
             sessions = sessions, liveSessionId = if (live) meeting.id else null,
             phase = if (live) SessionPhase.RECORDING else SessionPhase.IDLE,
+            captureTier = if (live) com.kiku.core.CaptureTier.PLAYBACK else com.kiku.core.CaptureTier.MIC_ONLY,
             elapsedMs = if (live) 4_200_000L else 0L,
             transcript = if (live) meeting.transcript else emptyList(),
             profiles = listOf(TestData.profile()), error = problem.takeIf { error },

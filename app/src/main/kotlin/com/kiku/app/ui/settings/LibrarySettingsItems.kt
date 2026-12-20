@@ -47,6 +47,8 @@ internal fun LazyListScope.librarySettingsItems(
                 onChooseKnowledgeFolder = controller::chooseKnowledgeFolder,
                 onChooseNotesFolder = controller::chooseNotesFolder,
                 onImportMeeting = controller::importMeeting,
+                onRefreshKnowledge = controller::refreshKnowledge,
+                onIndexWithVoyage = controller::indexWithVoyage,
                 onExport = controller::exportSession
             )
         }

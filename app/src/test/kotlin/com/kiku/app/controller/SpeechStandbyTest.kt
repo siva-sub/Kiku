@@ -16,6 +16,33 @@ class SpeechStandbyTest {
         override fun close() { count++; closed.complete(Unit) }
     }
 
+    @Test fun `discard waits for even a displaced loader and closing its native handle`() = runBlocking {
+        val ready = SpeechStandby<Decoder>(this, 45_000)
+        val opened = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val one = Decoder()
+        val two = Decoder()
+        ready.begin("old") { opened.complete(Unit); release.await(); one }
+        opened.await()
+        ready.begin("new") { two }
+        val draining = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { ready.discardUnless(null) }
+        assertEquals(false, draining.isCompleted)
+        release.complete(Unit)
+        withTimeout(3000) { draining.await() }
+        assertEquals(1, one.count)
+        assertEquals(1, two.count)
+        assertNull(ready.claim("new"))
+    }
+
+    @Test fun `matching live speech retains its warmed recognizer`() = runBlocking {
+        val ready = SpeechStandby<Decoder>(this, 45_000)
+        val one = Decoder()
+        ready.begin("current") { one }
+        ready.discardUnless("current")
+        assertSame(one, ready.claim("current"))
+        assertEquals(0, one.count)
+    }
+
     @Test fun `share one load, claim exactly once and do not close the live owner`() = runBlocking {
         val ready = SpeechStandby<Decoder>(this, 1000)
         val one = Decoder()

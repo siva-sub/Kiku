@@ -193,8 +193,8 @@ internal object MeetingProjector {
     }
 
     private fun applyHide(operation: MeetingEditEvent, hidden: MutableMap<String, Boolean>) {
-        val id = operation.utteranceId ?: return
-        hidden[id] = operation.hidden
+        val ids = operation.utteranceId?.let { listOf(it) } ?: operation.utteranceIds
+        ids.forEach { hidden[it] = operation.hidden }
     }
 
     private fun collectInputs(sessionId: String, events: List<SessionEvent>): RawInputs {

@@ -7,13 +7,7 @@ import com.kiku.core.CaptureTier
 import com.kiku.core.Stream
 import java.io.File
 
-/**
- * Owns one capture session's lifecycle: prepare (microphone warm, writing pre-roll), commit (remote tier joins,
- * the session becomes visible), pause/resume, mute, stop (flush and finalize).
- *
- * No Android types live here on purpose: the platform sources, the AAC finalizer and the clock are injected, so
- * this orchestration — which is where "did we lose audio?" is decided — is unit tested on the JVM.
- */
+/** Owns pre-roll through finalization. Reader and platform callbacks can race the service's serialized commands. */
 class CaptureSession(
     private val sessionId: String,
     private val tier: CaptureTier,
@@ -31,9 +25,11 @@ class CaptureSession(
 
     private val lock = Any()
     private var phase = CapturePhase.IDLE
+    private var committing = false
     private var error: CaptureError? = null
     private var muted = false
     private var result: CaptureResult? = null
+    private var checkpoint: TapeCheckpoint? = null
     private var startedAtEpochMs = 0L
     private var remoteStoppedReason: String? = null
     private var micSilent = false
@@ -58,7 +54,7 @@ class CaptureSession(
             startedAtEpochMs = wallClockMs()
             streams.openMicrophone()
             diagnostics.info("session=PREPARED tier=${tier.name} id=$sessionId")
-            diagnostics.info("mic=STARTED source=VOICE_COMMUNICATION aec=platform")
+            diagnostics.info("mic=STARTED")
             publish()
             null
         } catch (failure: Exception) {
@@ -66,22 +62,27 @@ class CaptureSession(
         }
     }
 
-    /**
-     * Joins the remote tier requested by [tier]. A projection grant is consumed by the injected factory; a
-     * failure here is returned, never hidden as a mic-only session.
-     */
+    /** While the remote opens, callbacks report failures but only commit may tear down the streams. */
     fun commit(): CaptureError? {
-        val current = phase()
-        if (current != CapturePhase.PREPARED) return CaptureErrors.internal("commit in phase $current")
-        if (tier != CaptureTier.MIC_ONLY) {
-            try {
-                streams.openRemote(tier)
-                diagnostics.info("remote=STARTED tier=${tier.name}")
-            } catch (failure: Exception) {
-                return failAndCleanUp(CaptureErrors.from(failure, Stream.THEM))
-            }
+        synchronized(lock) {
+            if (phase != CapturePhase.PREPARED || committing) return CaptureErrors.internal("commit in phase $phase")
+            committing = true
         }
-        synchronized(lock) { phase = CapturePhase.RECORDING }
+        val openError = try {
+            if (tier != CaptureTier.MIC_ONLY) streams.openRemote(tier)
+            null
+        } catch (failure: Exception) {
+            CaptureErrors.from(failure, Stream.THEM)
+        }
+        val problem = synchronized(lock) {
+            committing = false
+            error = error ?: openError
+            phase = if (error == null) CapturePhase.RECORDING else CapturePhase.STOPPING
+            if (error == null) checkpoint = TapeCheckpoint(streams.meTape, streams.remoteTape, diagnostics)
+            error
+        }
+        if (problem != null) return failAndCleanUp(problem)
+        if (tier != CaptureTier.MIC_ONLY) diagnostics.info("remote=STARTED tier=${tier.name}")
         event(CaptureEvent.Started(sessionId, tier, startedAtEpochMs))
         publish()
         return null
@@ -155,6 +156,7 @@ class CaptureSession(
         streams.stopAll()
         clock.stop()
         streams.closeSources()
+        checkpoint?.close()
         val finished = output.finalize(streams.meTape, streams.remoteTape, startedAtEpochMs)
         synchronized(lock) {
             result = finished
@@ -171,6 +173,7 @@ class CaptureSession(
         if (current !in CANCELLABLE_PHASES) return
         if (!setPhase(from = current, to = CapturePhase.IDLE)) return
         clock.stop()
+        checkpoint?.close()
         streams.dispose()
         synchronized(lock) { result = null }
         publish()
@@ -205,36 +208,27 @@ class CaptureSession(
     override fun onMicFailure(failure: Throwable) {
         val mapped = CaptureErrors.from(failure, Stream.ME)
         val beforeCommit = synchronized(lock) {
-            val target = when (phase) {
-                CapturePhase.RECORDING -> CapturePhase.PAUSED
-                CapturePhase.PREPARED -> CapturePhase.STOPPING
-                else -> return
-            }
-            phase = target
-            error = mapped
-            target == CapturePhase.STOPPING
+            if (phase != CapturePhase.PREPARED && phase != CapturePhase.RECORDING) return
+            error = error ?: mapped
+            if (committing) return
+            phase = if (phase == CapturePhase.PREPARED) CapturePhase.STOPPING else CapturePhase.PAUSED
+            phase == CapturePhase.STOPPING
         }
-        if (beforeCommit) {
-            streams.stopMicrophone(); streams.stopRemote()
-            clock.stop()
-            streams.dispose()
-            // open() may publish concurrently. FAILED is observable only after pre-roll has been removed.
-            synchronized(lock) { phase = CapturePhase.FAILED }
-        } else {
-            // A recoverable read failure is a pause: a stopped clock cannot be restarted by resume().
-            audio.failRecoverably()
-        }
+        if (beforeCommit) abortStartup() else audio.failRecoverably()
         diagnostics.error(mapped)
         event(CaptureEvent.MicLost(mapped.message))
         publish()
     }
 
-    override fun onRemoteFailure(failure: Throwable) {
-        stopRemote(CaptureErrors.from(failure, Stream.THEM).message)
-    }
+    override fun onRemoteFailure(failure: Throwable) = stopRemote(CaptureErrors.from(failure, Stream.THEM))
 
     override fun onPlatformStop(reason: String) {
-        stopRemote(reason)
+        val code = when {
+            tier == CaptureTier.PRIVILEGED -> CaptureErrorCode.SHIZUKU_DIED
+            reason.startsWith("capture-scope-") -> CaptureErrorCode.CAPTURE_SCOPE_CHANGED
+            else -> CaptureErrorCode.PROJECTION_STOPPED
+        }
+        stopRemote(CaptureError(code, reason, Stream.THEM))
     }
     override fun onDropped(stream: Stream, blocks: Long) {
         synchronized(lock) {
@@ -252,8 +246,10 @@ class CaptureSession(
         event(CaptureEvent.SinkFailed(stream, message))
     }
 
-    private fun stopRemote(reason: String) {
+    private fun stopRemote(failure: CaptureError) {
+        val reason = failure.message
         synchronized(lock) {
+            if (committing && error == null) error = failure
             if (remoteStoppedReason != null) return
             if (phase != CapturePhase.RECORDING && phase != CapturePhase.PAUSED) return
             remoteStoppedReason = reason
@@ -264,13 +260,19 @@ class CaptureSession(
         publish()
     }
 
+    private fun abortStartup() {
+        clock.stop()
+        streams.dispose()
+        // A concurrent publish must not expose FAILED until pre-roll has been removed.
+        synchronized(lock) { phase = CapturePhase.FAILED }
+    }
+
     private fun failAndCleanUp(captureError: CaptureError): CaptureError {
         synchronized(lock) {
             error = captureError
-            phase = CapturePhase.FAILED
+            phase = CapturePhase.STOPPING
         }
-        streams.dispose()
-        clock.stop()
+        abortStartup()
         diagnostics.error(captureError)
         event(CaptureEvent.Failed(captureError))
         publish()
@@ -278,7 +280,6 @@ class CaptureSession(
     }
 
     private fun phase(): CapturePhase = synchronized(lock) { phase }
-
     private fun setPhase(from: CapturePhase, to: CapturePhase): Boolean = synchronized(lock) {
         if (phase != from) return false
         phase = to
@@ -286,7 +287,6 @@ class CaptureSession(
     }
 
     private fun event(captureEvent: CaptureEvent) = runCatching { sink?.onEvent(captureEvent) }
-
     private fun publish() = onState(state())
 
     private fun snapshotLocked(): CaptureState = captureState(

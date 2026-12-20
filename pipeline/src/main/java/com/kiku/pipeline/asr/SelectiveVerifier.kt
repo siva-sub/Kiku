@@ -33,8 +33,8 @@ class SelectiveVerifier(
         this(open, warn, openEnglish, null)
 
     private val model = open?.let { lazy(it) }
-    private val english = openEnglish?.let { SpecialistFinals("English", it, warn) }
-    private val mandarin = openMandarin?.let { SpecialistFinals("Mandarin", it, warn) }
+    private val english = openEnglish?.let { SpecialistFinals("English", "Kroko XL", it, warn) }
+    private val mandarin = openMandarin?.let { SpecialistFinals("Mandarin", "SenseVoice", it, warn) }
     private var disabled = false
 
     @Suppress("TooGenericExceptionCaught") // Optional loader and decoder failures must not erase speech.
@@ -43,7 +43,7 @@ class SelectiveVerifier(
     ): LiveSegment? {
         // A direct specialist turn already has a Vox fallback; do not open AmberNet or fork Vox again.
         if (final.route != SpeechRoute.REGIONAL) {
-            return refinement(final.route, final)?.decode(pcm)?.let { live.copy(text = it) }
+            return refinement(final.route, final)?.decode(live, pcm)
         }
         val hint = final.hint
         val voice = live.voicedAudio ?: return null
@@ -52,9 +52,8 @@ class SelectiveVerifier(
             val speech = if (voice.size > 64_000) voice.copyOf(64_000) else voice
             val vote = LanguageVote.from(model.value.scores(speech)) ?: return null
             if (!vote.confident || vote.specialist != hint) return null
-            val refined = refinement(hint, final)?.decode(pcm)
-            val text = refined ?: slot.decodeAs(hint, pcm).trim()
-            if (text.isBlank()) null else live.copy(text = text)
+            refinement(hint, final)?.decode(live, pcm)
+                ?: live.corrected(slot.decodeAs(hint, pcm), hint.decoderName)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -78,20 +77,21 @@ class SelectiveVerifier(
 
 /** Single meeting, both streams. Only the serialized replay worker calls this with a bounded VAD span. */
 private class SpecialistFinals(
-    private val language: String, private val open: () -> AsrSlot, private val warn: (String) -> Unit
+    private val language: String, private val decoderName: String,
+    private val open: () -> AsrSlot, private val warn: (String) -> Unit
 ) : AutoCloseable {
     private var active: AsrSlot? = null
     private var disabled = false
 
     @Suppress("TooGenericExceptionCaught") // Loader and decode failures disable only this optional correction.
-    suspend fun decode(pcm: FloatArray): String? {
+    suspend fun decode(live: LiveSegment, pcm: FloatArray): LiveSegment? {
         if (disabled) return null
         return try {
             val slot = active ?: open().also {
                 active = it
                 it.prepare({}, {})
             }
-            slot.transcribe(pcm, null).trim().ifEmpty { null }
+            live.corrected(slot.transcribe(pcm, null), decoderName)
         } catch (cancelled: CancellationException) {
             // A cancelled prepare may have allocated a native graph without finishing initialization.
             runCatching { close() }
@@ -111,6 +111,13 @@ private class SpecialistFinals(
         slot?.close()
     }
 }
+
+internal val SpeechRoute.decoderName: String
+    get() = when (this) {
+        SpeechRoute.ENGLISH -> "VoxNexus English"
+        SpeechRoute.MANDARIN -> "VoxNexus Mandarin"
+        SpeechRoute.REGIONAL -> "Regional"
+    }
 
 internal data class RoutedFinal(
     val route: SpeechRoute, val text: String, val hint: SpeechRoute?, val englishOnly: Boolean = false,

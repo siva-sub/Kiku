@@ -17,15 +17,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * A single worker reads a one-slot channel so AI never stalls speech capture. New utterances replace the
+ * A single worker reads a one-slot channel so AI never stalls speech capture. New triggers replace the
  * waiting one. On meeting end or AI shutdown, cancel both producers before releasing their shared models.
  * Feedback adjusts the next decision for that source, scoped to this meeting (ADR-0008/0010/0023/0027).
  */
@@ -50,7 +48,9 @@ internal class IntelligenceActions(
         knowledge = knowledge,
         gate = gate,
         target = { AskSessionSelector.fromLiveSurface(env.snapshot.value) },
-        liveFor = { sessionId -> synchronized(stateLock) { if (liveSessionId == sessionId) live else null } },
+        liveFor = { sessionId -> synchronized(stateLock) {
+            live.takeIf { liveSessionId == sessionId && liveWorker?.isActive == true }
+        } },
         liveFeedback = askFeedback,
         verbosity = { verbosity }
     )
@@ -58,7 +58,7 @@ internal class IntelligenceActions(
     private var liveSessionId: String? = null
     private var lastTopic: String? = null
     private var live: LiveSuggestionEngine? = null
-    private var liveInputs: Channel<LiveInput>? = null
+    private var liveInputs: PromptInbox? = null
     private var liveWorker: Job? = null
     private var auditedDecisions = 0
     @Volatile
@@ -89,14 +89,14 @@ internal class IntelligenceActions(
                 sessionId = sessionId
             ),
             transcript = window.access(),
-            window = { window.recent(LIVE_WINDOW) },
+            window = { window.through(it, LIVE_WINDOW) },
             conversation = ConversationStateTracker()
         )
         suggestionEngine.setVerbosity(verbosity)
         synchronized(stateLock) { live = suggestionEngine }
         startLiveWorker(sessionId, suggestionEngine)
         env.update {
-            it.copy(suggestions = emptyList(), queryMessage = null, notesProgress = null)
+            it.copy(suggestions = emptyList(), queryMessage = null, promptStatus = null, notesProgress = null)
         }
     }
 
@@ -114,7 +114,7 @@ internal class IntelligenceActions(
         val excerpt = utterance.forAssistance()
         window.put(excerpt)
         val channel = synchronized(stateLock) { liveInputs } ?: return
-        channel.trySend(LiveInput(excerpt, ownerMatch, ownerId, identityEpoch.get()))
+        channel.offer(LiveInput(excerpt, ownerMatch, ownerId, identityEpoch.get()))
     }
 
     /** Invalidate old-perspective work without closing a native model that is still being drained. */
@@ -128,10 +128,17 @@ internal class IntelligenceActions(
     fun generateNotes(sessionId: String, templateId: String, thinking: ThinkingLevel? = null) =
         if (env.snapshot.value.aiEnabled) notes.generate(sessionId, templateId, thinking) else null
 
+    fun automaticNotes(id: String) = notes.generate(id, "generic", auto = true)
+    val autoNotesRunning: Boolean get() = notes.autoRunning
+    fun yieldAutoNotes() = notes.yieldAuto()
     fun cancelNotes() = notes.cancel()
     fun cancelNotesFor(id: String) = notes.cancelFor(id)
 
     fun chooseKnowledgeFolder(uri: Uri) { if (env.snapshot.value.aiEnabled) knowledge.chooseFolder(uri) }
+    fun refreshKnowledge() = knowledge.refresh()
+    fun indexWithVoyage(key: String?) = knowledge.voyage.index.prepare(key)
+    fun setVoyage(id: String, key: String?, rerank: Boolean) = knowledge.voyage.set(id, key, rerank)
+    fun revokeVoyage() = knowledge.voyage.clear()
 
     fun ask(question: String, thinking: ThinkingLevel? = null) {
         if (env.snapshot.value.aiEnabled) assistant.ask(question, thinking)
@@ -198,7 +205,7 @@ internal class IntelligenceActions(
         assistant.cancelAndDrain()
         worker?.join()
         if (sessionId != null) providers.persistAudit(sessionId)
-        texts.endSession()
+        gate.withLock { texts.endSession() }
         knowledge.endSession()
         askFeedback.reset()
         synchronized(stateLock) {
@@ -212,20 +219,24 @@ internal class IntelligenceActions(
         live?.conversation?.state?.currentTopic?.takeIf { it.isNotBlank() } ?: lastTopic
     }
 
+    private fun eligible(input: LiveInput): Boolean {
+        if (input.stale() || !env.snapshot.value.aiEnabled || input.epoch != identityEpoch.get()) return false
+        return input.ownerMatch == null || input.ownerId == env.voices.all().singleOrNull { it.profile.isOwner }?.person
+    }
+
     private fun startLiveWorker(sessionId: String, engine: LiveSuggestionEngine) {
-        val channel = Channel<LiveInput>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        val channel = PromptInbox()
         val worker = env.scope.launch(Dispatchers.IO + CoroutineName("kiku-live-suggestions")) {
             var contextEpoch = identityEpoch.get()
-            for (input in channel) {
+            for (input in channel.waiting) {
                 try {
                     gate.withLock {
-                        if (!env.snapshot.value.aiEnabled || input.epoch != identityEpoch.get()) return@withLock
-                        if (input.ownerMatch != null && input.ownerId !=
-                            env.voices.all().singleOrNull { it.profile.isOwner }?.person) return@withLock
+                        if (!eligible(input)) return@withLock
                         if (contextEpoch != input.epoch) {
                             engine.conversation.reset()
                             contextEpoch = input.epoch
                         }
+                        env.update { it.copy(promptStatus = "Checking this turn…") }
                         val outcome = engine.onUtterance(input.utterance, input.ownerMatch)
                         if (!isActive || !env.snapshot.value.aiEnabled) return@launch
                         env.update {
@@ -237,7 +248,7 @@ internal class IntelligenceActions(
                     throw cancelled
                 } catch (error: Exception) {
                     env.update {
-                        if (it.aiEnabled) it.copy(status = "Suggestion unavailable: ${error.describe()}") else it
+                        if (it.aiEnabled) it.copy(promptStatus = gateProblem(error)) else it
                     }
                 }
             }
@@ -281,12 +292,6 @@ internal class IntelligenceActions(
         }
     }
 
-    private data class LiveInput(
-        val utterance: Utterance,
-        val ownerMatch: OwnerMatch?,
-        val ownerId: com.kiku.core.SpeakerId?,
-        val epoch: Long
-    )
 
     private companion object {
         const val LIVE_WINDOW = 8

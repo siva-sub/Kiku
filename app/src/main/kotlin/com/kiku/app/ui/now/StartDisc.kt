@@ -44,6 +44,19 @@ import com.kiku.app.ui.LocalReduceMotion
  * The 240 dp start disc. Tap-down prepares capture, tap-up commits, and a cancelled press (a drag) abandons
  * silently. TalkBack gets the same start through the explicit onClick semantics instead of a synthetic touch.
  */
+private suspend fun androidx.compose.foundation.gestures.PressGestureScope.ownedPress(
+    press: () -> Unit, release: () -> Unit, cancel: () -> Unit
+) {
+    press()
+    var released = false
+    try {
+        released = tryAwaitRelease()
+        if (released) release()
+    } finally {
+        if (!released) cancel()
+    }
+}
+
 @Composable
 fun StartDisc(
     label: String,
@@ -82,13 +95,7 @@ fun StartDisc(
                 .pointerInput(enabled) {
                     detectTapGestures(
                         onPress = {
-                            if (enabled) press()
-                            val released = tryAwaitRelease()
-                            if (!released) {
-                                if (enabled) cancel()
-                            } else if (enabled) {
-                                release()
-                            }
+                            if (enabled) ownedPress(press, release, cancel)
                         }
                     )
                 },

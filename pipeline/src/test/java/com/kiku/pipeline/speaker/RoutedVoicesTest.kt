@@ -17,6 +17,98 @@ class RoutedVoicesTest {
     private val known = KnownSpeaker(profile, Voiceprint(id, voice, 0.0, 3, "cam", 0))
     private val voices = RoutedVoices("cam")
 
+    private fun rival(embedding: FloatArray): KnownSpeaker {
+        val rivalId = SpeakerId("other")
+        return KnownSpeaker(profile.copy(id = rivalId, displayName = "Jo"),
+            known.print.copy(speakerId = rivalId, embedding = embedding))
+    }
+
+    @Test
+    fun `distinct gallery winners do not erase one another on acoustically similar room turns`() {
+        val other = floatArrayOf(0.8f, 0.6f)
+        val rival = rival(other)
+        val gallery = listOf(known.copy(profile = profile.copy(isOwner = true)), rival)
+        val a = voices.route("a", Stream.ME, voice, 3000, 0, 3000, gallery)
+        val b = voices.route("b", Stream.ME, other, 3000, 3000, 6000, gallery)
+        val a2 = voices.route("a2", Stream.ME, voice, 3000, 6000, 9000, gallery)
+        val b2 = voices.route("b2", Stream.ME, other, 3000, 9000, 12000, gallery)
+        assertEquals(SpeakerLabel.Local(1), a.label)
+        assertEquals(SpeakerLabel.Local(2), b.label)
+        assertEquals(SpeakerLabel.You, a2.label)
+        assertEquals(mapOf("a" to a.label), a2.earlier)
+        assertEquals(SpeakerLabel.Named(rival.person, "Jo"), b2.label)
+        assertEquals(mapOf("b" to b.label), b2.earlier)
+    }
+
+    @Test
+    fun `an uncertain turn stays anonymous without making a confirmed voice start over`() {
+        val gallery = listOf(known, rival(floatArrayOf(0f, 1f)))
+        val a = voices.route("a", Stream.ME, voice, 3000, 0, 3000, gallery)
+        val b = voices.route("b", Stream.ME, voice, 3000, 3000, 6000, gallery)
+        val unclear = voices.route("unclear", Stream.ME, floatArrayOf(1f, 1f), 3000, 6000, 9000, gallery)
+        val next = voices.route("next", Stream.ME, voice, 1500, 9000, 10500, gallery)
+        assertEquals(SpeakerLabel.Named(id, "Min"), b.label)
+        assertEquals(a.label, unclear.label)
+        assertEquals(false, unclear.offerEligible)
+        assertEquals(b.label, next.label)
+        assertEquals(emptyMap<String, SpeakerLabel>(), next.earlier)
+    }
+
+    @Test
+    fun `new competition invalidates a confirmation whose earlier votes no longer clear the gallery`() {
+        val a = voices.route("a", Stream.ME, floatArrayOf(1f, 1f), 3000, 0, 3000, listOf(known))
+        val b = voices.route("b", Stream.ME, voice, 3000, 3000, 6000, listOf(known))
+        assertEquals(SpeakerLabel.Named(id, "Min"), b.label)
+        val gallery = listOf(known, rival(floatArrayOf(0f, 1f)))
+        val c = voices.route("c", Stream.ME, voice, 3000, 6000, 9000, gallery)
+        val d = voices.route("d", Stream.ME, voice, 3000, 9000, 12000, gallery)
+        assertEquals(a.label, c.label)
+        assertEquals(b.label, d.label)
+        assertEquals(mapOf("c" to c.label), d.earlier)
+    }
+
+    @Test
+    fun `a clear gallery winner cannot bypass a tie with another enrolled track`() {
+        val left = floatArrayOf(0.8f, 0.6f)
+        val right = floatArrayOf(0.8f, -0.6f)
+        val gallery = listOf(known, rival(right))
+        voices.route("left", Stream.ME, left, 3000, 0, 3000, gallery)
+        voices.route("right", Stream.ME, right, 3000, 3000, 6000, gallery)
+        val tie = voices.route("tie", Stream.ME, voice, 3000, 6000, 9000, gallery)
+        assertEquals(SpeakerLabel.Unknown, tie.label)
+        assertEquals(emptyMap<String, SpeakerLabel>(), tie.earlier)
+    }
+
+    @Test
+    fun `late echo cannot keep corroborating a confirmed voice`() {
+        val gallery = listOf(known)
+        val a = voices.route("echo", Stream.ME, voice, 3000, 0, 3000, gallery)
+        val b = voices.route("b", Stream.ME, voice, 3000, 3000, 6000, gallery)
+        assertEquals(SpeakerLabel.Named(id, "Min"), b.label)
+        voices.discard("echo")
+        val c = voices.route("c", Stream.ME, voice, 3000, 6000, 9000, gallery)
+        val d = voices.route("d", Stream.ME, voice, 3000, 9000, 12000, gallery)
+        assertEquals(a.label, c.label)
+        assertEquals(mapOf("c" to c.label), d.earlier)
+    }
+
+    @Test
+    fun `a tie between tracks neither invents a person nor merges the tracks`() {
+        val other = floatArrayOf(0f, 1f)
+        val a = voices.label(Stream.ME, voice, 3000, 0, 3000, emptyList())
+        val b = voices.label(Stream.ME, other, 3000, 3000, 6000, emptyList())
+        repeat(3) { i ->
+            val start = 6000L + i * 3000
+            val tied = voices.route("tie$i", Stream.ME, floatArrayOf(1f, 1f), 3000, start, start + 3000, emptyList())
+            assertEquals(SpeakerLabel.Unknown, tied.label)
+            assertEquals(false, tied.offerEligible)
+        }
+        assertEquals(a, voices.label(Stream.ME, voice, 3000, 15000, 18000, emptyList()))
+        assertEquals(b, voices.label(Stream.ME, other, 3000, 18000, 21000, emptyList()))
+        assertEquals(SpeakerLabel.Local(3),
+            voices.label(Stream.ME, floatArrayOf(-1f, 0f), 3000, 21000, 24000, emptyList()))
+    }
+
     @Test
     fun `one voice keeps its history across languages and changing output order, never across streams`() {
         val first = voices.label(Stream.THEM, voice, 3000, 0, 3000, listOf(known))
