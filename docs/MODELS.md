@@ -18,7 +18,7 @@ One app, **Kiku**, includes seven local model packs. The speech models share dec
 
 Kiku uses those exports unchanged. The APK embeds [credits and MIT notices](../scripts/licenses/Kiku-models.txt), [Apache-2.0](../scripts/licenses/Apache-2.0.txt) and a machine-readable source manifest. Run `python3 -B scripts/package_public.py --sources` for exact repositories, revisions, paths, lengths and digests. See [build verification](BUILD.md) and [local search measurements](adr/0038-full-embedding.md).
 
-[Siva’s speech teacher](https://huggingface.co/sivasub987/kiku-asr-teacher-175m) is a research checkpoint and is not part of the installer. Online providers are optional services, not bundled weights.
+[My speech teacher](https://huggingface.co/sivasub987/kiku-asr-teacher-175m) is a research checkpoint and is not part of the installer. Online providers are optional services, not bundled weights.
 
 ## Research catalogue, not the public APK
 
